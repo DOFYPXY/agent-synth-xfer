@@ -69,6 +69,11 @@ def build_agent_instructions(
 class SynthesisAgent:
     """One persistent agent per synthesis task, reused across library-learning rounds."""
 
+    base_toolset = FunctionToolset()
+    r1_toolset = FunctionToolset()
+    ll_toolset = FunctionToolset()
+    meet_toolset = FunctionToolset()
+
     def __init__(
         self,
         task: SynthesisTask,
