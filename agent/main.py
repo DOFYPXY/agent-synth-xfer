@@ -16,12 +16,15 @@ from .synth import SynthesisAgent, run_synthesis_tasks
 from .util import (
     CollectiveLibrary,
     EvalArgs,
+    Example,
+    ExampleContainer,
     LibraryState,
     SynthesisResult,
     SynthesisTask,
     extract_op_name,
     get_api_key,
     get_op_output_dir,
+    load_examples,
     load_initial_library,
 )
 
@@ -30,6 +33,7 @@ def run_library_learning_loop(
     tasks: list[SynthesisTask],
     num_rounds: int,
     initial_library: LibraryState,
+    examples: ExampleContainer,
     args,
     api_key: str,
     eval_args_by_op: dict[str, EvalArgs],
@@ -49,6 +53,7 @@ def run_library_learning_loop(
             args,
             api_key,
             library,
+            examples,
             eval_args=eval_args_by_op[task.op_name],
         )
         for task in tasks
@@ -235,11 +240,13 @@ def main():
         )
 
     initial_library = load_initial_library(args.library_dir, domain)
+    initial_examples = load_examples(args.examples_dir)
 
     final_library, latest_results = run_library_learning_loop(
         tasks,
         args.rounds,
         initial_library,
+        initial_examples,
         args,
         api_key,
         eval_args_by_op,
