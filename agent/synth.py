@@ -164,33 +164,6 @@ class SynthesisAgent:
 
             return f"Error: function {name!r} does not exist in the library. Call list_library_functions() to see available functions."
 
-        def search_library_functions(query: str, top_k: int = 3) -> str:
-            """Search inside library functions by substring 'query' to understand how specific operators are used. Returns JSON array of matches with function name and docstring."""
-            # Xuanyu: I am not sure whether this tool is actually useful, since search_examples show usage of operators.
-            print(
-                f"[{task.op_name.upper()}] [TOOL] search_library_functions: {query!r}",
-                flush=True,
-            )
-            if top_k <= 0:
-                return "[]"
-            q = query.strip()
-            if not q:
-                return "[]"
-            matches: list[dict] = []
-            for func in self._library.functions:
-                searchable = f"{func.function_name}\n{func.docstring}\n{func.source}"
-                if searchable.lower().find(q.lower()) == -1:
-                    continue
-                matches.append(
-                    {
-                        "function_name": func.function_name,
-                        "docstring": func.docstring,
-                    }
-                )
-                if len(matches) >= top_k:
-                    break
-            return json.dumps(matches)
-
         def list_examples() -> str:
             """List available example transformer files as JSON array of filenames.
 
