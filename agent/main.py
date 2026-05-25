@@ -152,10 +152,11 @@ def build_tasks_and_eval_args(
     args,
 ) -> tuple[list[SynthesisTask], dict[str, EvalArgs]]:
     """Build synthesis tasks and per-task EvalArgs from CLI args."""
+
+    tasks: list[SynthesisTask] = []
+    eval_args_by_op: dict[str, EvalArgs] = {}
     if not args.input:
         domain: AbstractDomain = args.domain_enum
-        tasks: list[SynthesisTask] = []
-        eval_args_by_op: dict[str, EvalArgs] = {}
         for op_file in args.op_file:
             op_name = extract_op_name(op_file)
             tasks.append(SynthesisTask(op_file=op_file, op_name=op_name))
@@ -170,8 +171,6 @@ def build_tasks_and_eval_args(
             )
         return tasks, eval_args_by_op
 
-    tasks: list[SynthesisTask] = []
-    eval_args_by_op: dict[str, EvalArgs] = {}
     seen_domain: AbstractDomain | None = None
     for input_path in args.input:
         with input_path.open("r", encoding="utf-8") as f:
