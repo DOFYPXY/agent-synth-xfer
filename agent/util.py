@@ -1,7 +1,6 @@
 """Agent utilities."""
 
 from dataclasses import dataclass, field
-from collections import defaultdict
 import os
 from pathlib import Path
 import re
@@ -95,14 +94,6 @@ class LibraryState(BaseModel):
         )
         return f"builtin.module {{\n{indented}\n}}"
 
-@dataclass
-class Example
-    name: str
-    text: str
-
-@dataclass
-class ExampleContainer
-    examples: dict[str, list[Example]]
 
 @dataclass
 class Example:
@@ -306,30 +297,6 @@ def load_initial_library(
     print(f"[DEBUG] Library functions loaded: {', '.join(libraries_debug)}")
 
     return LibraryState(functions=functions)
-
-def load_examples(examples_dir: Path | None) -> ExampleContainer:
-    if examples_dir is None:
-        return ExampleContainer(examples={})
-
-    if not examples_dir.is_dir():
-        raise Exception("--examples-dir is not a directory")
-
-    examples: dict[str, list[Example]] = defaultdict(list)
-
-    # Loop through and filter for directories only
-    for domain in examples_dir.iterdir():
-        if domain.is_dir():
-            domain_dir = examples_dir / domain
-            paths = sorted(domain_dir.glob("*.mlir"))
-            for path in paths:
-                text = path.read_text()
-                func_name_matches = re.search(r"func\.func\s+@([a-zA-Z_][a-zA-Z0-9_\.]*)", text)
-                examples[str(domain)].append(Example(
-                    name= func_name_matches.group(1) if func_name_matches else "",
-                    text=text
-                ))
-
-    return ExampleContainer(examples=examples)
 
 
 def load_examples(examples_dir: Path | None, domains: list[str]) -> ExampleContainer:
