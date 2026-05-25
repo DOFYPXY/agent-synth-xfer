@@ -15,6 +15,7 @@ from synth_xfer._util.domain import AbstractDomain
 from .prompts import DomainFragment, fill_template, load_domain_fragment
 from .util import (
     EvalArgs,
+    ExampleContainer,
     LibraryState,
     SynthesisResult,
     SynthesisTask,
@@ -67,12 +68,18 @@ def build_agent_instructions(
 class SynthesisAgent:
     """One persistent agent per synthesis task, reused across library-learning rounds."""
 
+    base_toolset = FunctionToolset()
+    r1_toolset = FunctionToolset()
+    ll_toolset = FunctionToolset()
+    meet_toolset = FunctionToolset()
+
     def __init__(
         self,
         task: SynthesisTask,
         args,
         api_key: str,
         current_lib: LibraryState,
+        current_examples: ExampleContainer,
         eval_args: EvalArgs,
     ) -> None:
         self._task = task
@@ -82,6 +89,7 @@ class SynthesisAgent:
         self._current_round: int = 0
         self._eval_call_idx: int = 0
         self._eval_args = eval_args
+        self._examples = current_examples
         self._domain = eval_args.domain
         self._domain_fragment = load_domain_fragment(args.domains_dir, self._domain)
         self._agent = self._build_agent(args, api_key)
@@ -92,26 +100,21 @@ class SynthesisAgent:
         self._library = new_lib
         self.solution_set.library = new_lib
 
+    def update_examples(self, new_examples: ExampleContainer) -> None:
+        """Update the examples used by this agent's tools."""
+        self._examples = new_examples
+
     def _build_agent(self, args, api_key: str) -> Agent:
         del api_key  # Reserved for future model/provider auth parity.
         task = self._task
         domain = self._domain
         template_path: Path = args.template
         spec_path: Path = args.spec
-        examples_dir: Path = args.examples_dir
-        domain_examples_dir = examples_dir / domain.name
-        shared_examples_dir = examples_dir / "shared"
         instructions_path: Path = (
             args.meet_instructions if args.meet else args.agent_instructions
         )
 
-        def _example_paths() -> list[Path]:
-            paths: list[Path] = []
-            for d in (domain_examples_dir, shared_examples_dir):
-                if d.is_dir():
-                    paths.extend(sorted(d.glob("*.mlir")))
-            return paths
-
+        @SynthesisAgent.base_toolset.tool_plain
         def get_task_bundle() -> str:
             """Return JSON with op_name, op_file, and op_content.
 
@@ -130,6 +133,7 @@ class SynthesisAgent:
             }
             return json.dumps(bundle)
 
+        @SynthesisAgent.base_toolset.tool_plain
         def get_program_templates() -> str:
             """Return the MLIR output templates (agent/template.mlir)."""
             print(f"[{task.op_name.upper()}] [TOOL] get_program_templates", flush=True)
@@ -137,6 +141,7 @@ class SynthesisAgent:
                 return f"Error: template file {str(template_path)!r} does not exist."
             return template_path.read_text(encoding="utf-8")
 
+        @SynthesisAgent.base_toolset.tool_plain
         def get_dialect_spec() -> str:
             """Return the transfer dialect specification (types, allowed operators, and semantics). Use only operators listed here; do not introduce unsupported constructs (for example, loops)."""
             print(f"[{task.op_name.upper()}] [TOOL] get_dialect_spec", flush=True)
@@ -144,63 +149,46 @@ class SynthesisAgent:
                 return f"Error: spec file {str(spec_path)!r} does not exist."
             return spec_path.read_text(encoding="utf-8")
 
-        def list_library_functions() -> str:
-            """List available library functions as JSON dictionary of func names and docstrings"""
-            print(f"[{task.op_name.upper()}] [TOOL] list_library_functions", flush=True)
-            funcs = {
-                func.function_name: func.docstring for func in self._library.functions
-            }
-            return json.dumps(funcs)
+        @SynthesisAgent.base_toolset.tool_plain
+        def list_mlir_examples() -> str:
+            """List available example transformers as JSON array of names.
 
-        def get_library_function(name: str) -> str:
-            """Return the source of a function by its name"""
-            print(
-                f"[{task.op_name.upper()}] [TOOL] get_library_function: {name!r}",
-                flush=True,
-            )
-            for func in self._library.functions:
-                if func.function_name == name:
-                    return func.source
-
-            return f"Error: function {name!r} does not exist in the library. Call list_library_functions() to see available functions."
-
-        def list_examples() -> str:
-            """List available example transformer files as JSON array of filenames.
-
-            Filenames are prefixed with their subdirectory ("<DomainName>/foo.mlir"
-            or "shared/bar.mlir"); pass the same prefixed name back to get_example.
+            Names are prefixed with their domain ("<DomainName>/foo"
+            or "shared/bar"); pass the same prefixed name back to get_example.
             """
             print(f"[{task.op_name.upper()}] [TOOL] list_examples", flush=True)
-            names = [f"{p.parent.name}/{p.name}" for p in _example_paths()]
+            names = []
+            for domain in self._examples.domains():
+                for ex in self._examples[domain]:
+                    names.append(f"{domain}/{ex.name}")
             return json.dumps(names)
 
-        def get_example(name: str) -> str:
-            """Return the contents of one example transformer file by name.
+        @SynthesisAgent.base_toolset.tool_plain
+        def get_mlir_example(name: str) -> str:
+            """Return the contents of one example transformer by name.
 
-            Use the "<subdir>/<file>.mlir" form returned by list_examples (e.g.
-            "{DOMAIN}/top.mlir" or "shared/ex_0_827_109.mlir"). For backward
-            compatibility, a bare filename is also resolved against the
-            domain-specific and shared subdirs in that order.
+            Use the "<domain>/<name>" form returned by list_examples (e.g.
+            "{DOMAIN}/top" or "shared/ex_0_827_109").
             """
             print(f"[{task.op_name.upper()}] [TOOL] get_example: {name!r}", flush=True)
-            ex_dir = examples_dir.resolve()
-            candidate = (examples_dir / name).resolve()
             if "/" not in name:
-                for d in (domain_examples_dir, shared_examples_dir):
-                    fallback = (d / name).resolve()
-                    if fallback.is_file():
-                        candidate = fallback
-                        break
-            if ex_dir != candidate and ex_dir not in candidate.parents:
-                return "Error: example name must refer to a file under the examples directory"
-            if candidate.suffix != ".mlir":
-                return "Error: example must be a .mlir file"
-            if not candidate.is_file():
-                return f"Error: example {name!r} does not exist. Call list_examples() to see available files."
-            return candidate.read_text(encoding="utf-8")
+                for domain in self._examples.domains():
+                    for ex in self._examples[domain]:
+                        if name == ex.name:
+                            return ex.text
+                return f"Error: example {name!r} does not exist. Call list_examples() to see available examples."
 
-        def search_examples(query: str, top_k: int = 3) -> str:
-            """Search inside reference implementations by substring 'query' to understand the usage of operators. Returns JSON array of matches with filename and snippet."""
+            domain, ex_name, *_ = name.split("/")
+            if domain not in self._examples.domains():
+                return "Error: domain name must refer to a valid under the domain in examples"
+            for ex in self._examples[domain]:
+                if ex.name == ex_name:
+                    return ex.text
+            return f"Error: example {name!r} does not exist. Call list_examples() to see available examples."
+
+        @SynthesisAgent.base_toolset.tool_plain
+        def search_mlir_examples(query: str, top_k: int = 3) -> str:
+            """Search inside reference implementations by substring 'query' to understand the usage of operators. Returns JSON array of matches with name and snippet."""
             print(
                 f"[{task.op_name.upper()}] [TOOL] search_examples: {query!r}", flush=True
             )
@@ -210,27 +198,26 @@ class SynthesisAgent:
             if not q:
                 return "[]"
             matches: list[dict] = []
-            for p in _example_paths():
-                if not p.is_file():
-                    continue
-                text = p.read_text(encoding="utf-8", errors="replace")
-                idx = text.lower().find(q.lower())
-                if idx == -1:
-                    continue
-                start = max(0, idx - 200)
-                end = min(len(text), idx + 200)
-                matches.append(
-                    {
-                        "name": f"{p.parent.name}/{p.name}",
-                        "start": start,
-                        "end": end,
-                        "snippet": text[start:end],
-                    }
-                )
-                if len(matches) >= top_k:
-                    break
+            for domain in self._examples.domains():
+                for ex in self._examples[domain]:
+                    idx = ex.text.find(q.lower())
+                    if idx == -1:
+                        continue
+                    start = max(0, idx - 200)
+                    end = min(len(ex.text), idx + 200)
+                    matches.append(
+                        {
+                            "name": f"{domain}/{ex.name}",
+                            "start": start,
+                            "end": end,
+                            "snippet": ex.text[start:end],
+                        }
+                    )
+                    if len(matches) >= top_k:
+                        break
             return json.dumps(matches)
 
+        @SynthesisAgent.base_toolset.tool_plain
         def run_eval_tool(transformer_mlir: str) -> str:
             """Evaluate the generated transformer MLIR for the current operation (named @<DomainName>_<op>). Pass the raw MLIR code as a string. Uses `--exact-bw` bitwidths from the CLI (default 8).
 
@@ -255,6 +242,7 @@ class SynthesisAgent:
                 self._soln_iters.append(transformer_mlir)
             return summary
 
+        @SynthesisAgent.base_toolset.tool_plain
         def run_verify_tool(transformer_mlir: str) -> str:
             """SMT-verify the candidate transformer at bitwidths 4, 8, 16, 32, 64.
 
@@ -282,6 +270,41 @@ class SynthesisAgent:
             )
             return summary
 
+        @SynthesisAgent.r1_toolset.tool_plain
+        def list_sibling_transformers() -> str:
+            return ""
+
+        @SynthesisAgent.r1_toolset.tool_plain
+        def search_sibling_transformers(query, top_k) -> str:
+            return ""
+
+        @SynthesisAgent.r1_toolset.tool_plain
+        def get_sibling_transformer(name) -> str:
+            return ""
+
+        @SynthesisAgent.ll_toolset.tool_plain
+        def list_library_functions() -> str:
+            """List available library functions as JSON dictionary of func names and docstrings"""
+            print(f"[{task.op_name.upper()}] [TOOL] list_library_functions", flush=True)
+            funcs = {
+                func.function_name: func.docstring for func in self._library.functions
+            }
+            return json.dumps(funcs)
+
+        @SynthesisAgent.ll_toolset.tool_plain
+        def get_library_function(name: str) -> str:
+            """Return the source of a function by its name"""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] get_library_function: {name!r}",
+                flush=True,
+            )
+            for func in self._library.functions:
+                if func.function_name == name:
+                    return func.source
+
+            return f"Error: function {name!r} does not exist in the library. Call list_library_functions() to see available functions."
+
+        @SynthesisAgent.meet_toolset.tool_plain
         def get_existing_solutions() -> str:
             """Return the MLIR source of all solutions currently in the solution set. Each solution will be combined with your candidate via meet when eval_improve is called. Use this to understand what cases are already covered before writing a new candidate."""
             print(f"[{task.op_name.upper()}] [TOOL] get_existing_solutions", flush=True)
@@ -289,6 +312,7 @@ class SynthesisAgent:
                 return "No solutions in the solution set yet."
             return "\n\n".join(self.solution_set.solutions)
 
+        @SynthesisAgent.meet_toolset.tool_plain
         def run_eval_improve(transformer_mlir: str) -> str:
             """Evaluate the transformer MLIR combined with all previously accepted solutions via meet. Returns two summary lines so you can compare before and after:
 
@@ -340,21 +364,9 @@ class SynthesisAgent:
                 domain,
                 self._domain_fragment,
             ),
-            tools=[
-                get_task_bundle,
-                get_program_templates,
-                get_dialect_spec,
-                list_examples,
-                get_example,
-                search_examples,
-                list_library_functions,
-                get_library_function,
-                run_verify_tool,
-                *(
-                    [get_existing_solutions, run_eval_improve]
-                    if args.meet
-                    else [run_eval_tool]
-                ),
+            toolsets=[
+                SynthesisAgent.base_toolset,
+                *([SynthesisAgent.meet_toolset] if args.meet else []),
             ],
             model=args.synth_model,
         )
