@@ -49,11 +49,6 @@ def build_agent_instructions(
 class SynthesisAgent:
     """One persistent agent per synthesis task, reused across library-learning rounds."""
 
-    base_toolset = FunctionToolset()
-    collective_toolset = FunctionToolset()
-    ll_toolset = FunctionToolset()
-    meet_toolset = FunctionToolset()
-
     def __init__(
         self,
         task: SynthesisTask,
@@ -74,6 +69,10 @@ class SynthesisAgent:
         self._sibling_transformers = CollectiveLibrary(results={})
         self._domain = eval_args.domain
         self._domain_fragment = load_domain_fragment(args.domains_dir, self._domain)
+        self.base_toolset = FunctionToolset()
+        self.collective_toolset = FunctionToolset()
+        self.ll_toolset = FunctionToolset()
+        self.meet_toolset = FunctionToolset()
         self._agent = self._build_agent(args, api_key)
         self.solution_set = AgentSolutionSet(current_lib, self._domain)
 
@@ -105,7 +104,7 @@ class SynthesisAgent:
             args.meet_instructions if args.meet else args.agent_instructions
         )
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def get_task_bundle() -> str:
             """Return JSON with op_name, op_file, and op_content.
 
@@ -126,7 +125,7 @@ class SynthesisAgent:
             }
             return json.dumps(bundle)
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def get_program_templates() -> str:
             """Return the MLIR output templates (agent/template.mlir)."""
             print(f"[{task.op_name.upper()}] [TOOL] get_program_templates", flush=True)
@@ -134,7 +133,7 @@ class SynthesisAgent:
                 return f"Error: template file {str(template_path)!r} does not exist."
             return template_path.read_text(encoding="utf-8")
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def get_dialect_spec() -> str:
             """Return the transfer dialect specification (types, allowed operators, and
             semantics). Use only operators listed here; do not introduce unsupported
@@ -144,7 +143,7 @@ class SynthesisAgent:
                 return f"Error: spec file {str(spec_path)!r} does not exist."
             return spec_path.read_text(encoding="utf-8")
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def list_mlir_examples() -> str:
             """List names of MLIR example programs demonstrating transfer dialect syntax
             and patterns. Use get_mlir_example(name) or search_mlir_examples(query) to
@@ -152,7 +151,7 @@ class SynthesisAgent:
             print(f"[{task.op_name.upper()}] [TOOL] list_mlir_examples", flush=True)
             return json.dumps(self._examples.names())
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def get_mlir_example(name: str) -> str:
             """Return the MLIR source of an example program by name. Use the name
             returned by list_mlir_examples()."""
@@ -169,7 +168,7 @@ class SynthesisAgent:
                 "see available examples."
             )
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def search_mlir_examples(query: str) -> str:
             """Search inside examples by substring 'query' to understand the usage of
             operators. Returns JSON array of matches with name and snippet."""
@@ -202,7 +201,7 @@ class SynthesisAgent:
                     break
             return json.dumps(matches)
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def run_eval_tool(transformer_mlir: str) -> str:
             """Evaluate the generated transformer MLIR for the current operation (named
             @<DomainName>_<op>). Pass the raw MLIR code as a string. Uses `--exact-bw`
@@ -233,7 +232,7 @@ class SynthesisAgent:
                 self._soln_iters.append(transformer_mlir)
             return summary
 
-        @SynthesisAgent.base_toolset.tool_plain
+        @self.base_toolset.tool_plain
         def run_verify_tool(transformer_mlir: str) -> str:
             """SMT-verify the candidate transformer at bitwidths 4, 8, 16, 32, 64.
 
@@ -262,7 +261,7 @@ class SynthesisAgent:
             )
             return summary
 
-        @SynthesisAgent.collective_toolset.tool_plain
+        @self.collective_toolset.tool_plain
         def list_sibling_transformers() -> str:
             """List transfer functions synthesized for other operators in this domain
             (from the previous round). Use these as reference implementations to
@@ -277,7 +276,7 @@ class SynthesisAgent:
 
             return json.dumps(names)
 
-        @SynthesisAgent.collective_toolset.tool_plain
+        @self.collective_toolset.tool_plain
         def get_sibling_transformer(name: str) -> str:
             """Return the MLIR source of a sibling transfer function by operator name.
             Sibling transformers are synthesized by other agents for different operators
@@ -301,7 +300,7 @@ class SynthesisAgent:
                 "list_sibling_transformers() to see available siblings."
             )
 
-        @SynthesisAgent.collective_toolset.tool_plain
+        @self.collective_toolset.tool_plain
         def search_sibling_transformers(query: str) -> str:
             """Search sibling transfer functions by substring query to find related
             implementations. Useful for locating operators that use a specific construct
@@ -340,7 +339,7 @@ class SynthesisAgent:
 
             return json.dumps(matches)
 
-        @SynthesisAgent.ll_toolset.tool_plain
+        @self.ll_toolset.tool_plain
         def list_library_functions() -> str:
             """List shared MLIR helper functions available for use in your transfer
             function. Returns a JSON dict of function names to docstrings. Call
@@ -351,7 +350,7 @@ class SynthesisAgent:
             }
             return json.dumps(funcs)
 
-        @SynthesisAgent.ll_toolset.tool_plain
+        @self.ll_toolset.tool_plain
         def get_library_function(name: str) -> str:
             """Return the MLIR source of a shared helper function by name. Use
             list_library_functions() to see available names. Call these helpers with
@@ -369,7 +368,7 @@ class SynthesisAgent:
                 "list_library_functions() to see available functions."
             )
 
-        @SynthesisAgent.meet_toolset.tool_plain
+        @self.meet_toolset.tool_plain
         def get_existing_solutions() -> str:
             """Return the MLIR source of all solutions currently in the solution set.
             Each solution will be combined with your candidate via meet when eval_improve
@@ -380,7 +379,7 @@ class SynthesisAgent:
                 return "No solutions in the solution set yet."
             return "\n\n".join(self.solution_set.solutions)
 
-        @SynthesisAgent.meet_toolset.tool_plain
+        @self.meet_toolset.tool_plain
         def run_eval_improve(transformer_mlir: str) -> str:
             """Evaluate the transformer MLIR combined with all previously accepted
             solutions via meet. Returns two summary lines so you can compare before and
@@ -439,8 +438,8 @@ class SynthesisAgent:
                 self._domain_fragment,
             ),
             toolsets=[
-                SynthesisAgent.base_toolset,
-                *([SynthesisAgent.meet_toolset] if args.meet else []),
+                self.base_toolset,
+                *([self.meet_toolset] if args.meet else []),
             ],
             model=args.synth_model,
         )
@@ -451,13 +450,13 @@ class SynthesisAgent:
         self._soln_iters = []
         self._current_round = round_num
         self._eval_call_idx = 0
-        toolsets = [SynthesisAgent.base_toolset]
+        toolsets = [self.base_toolset]
         if self._args.meet:
-            toolsets += [SynthesisAgent.meet_toolset]
+            toolsets += [self.meet_toolset]
         if round_num <= 0:
             user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
         elif self._args.collective_learn:
-            toolsets += [SynthesisAgent.collective_toolset]
+            toolsets += [self.collective_toolset]
             if round_num == 1:
                 user_content = (
                     "The sibling transformers from round 0 are now available. Use "
@@ -468,7 +467,7 @@ class SynthesisAgent:
                     "solution."
                 )
             elif round_num == (num_rounds - 1) and not self._args.no_ll:
-                toolsets += [SynthesisAgent.ll_toolset]
+                toolsets += [self.ll_toolset]
                 user_content = (
                     "You have been provided the list_library_functions() and "
                     "get_library_function(name) tools. Use them to search and retrieve "
@@ -484,7 +483,7 @@ class SynthesisAgent:
                     "improve precision."
                 )
         elif not self._args.no_ll:
-            toolsets += [SynthesisAgent.ll_toolset]
+            toolsets += [self.ll_toolset]
             if round_num == 1:
                 user_content = (
                     "You have been provided the list_library_functions() and "
