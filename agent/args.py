@@ -97,7 +97,8 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
             invalid_bw_flags.append("--hbw")
         if invalid_bw_flags:
             parser.error(
-                f"{', '.join(invalid_bw_flags)} cannot be used with --input; bitwidths come from dataset metadata"
+                f"{', '.join(invalid_bw_flags)} cannot be used with --input; bitwidths "
+                "come from dataset metadata"
             )
     else:
         if has_benchmark and has_op_file:
@@ -122,7 +123,8 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.compress is not None:
         if not args.compress_instructions.exists():
             parser.error(
-                f"--compress-instructions: path does not exist: {args.compress_instructions}"
+                f"--compress-instructions: path does not exist: "
+                f"{args.compress_instructions}"
             )
         if not args.compress_prompt.exists():
             parser.error(
@@ -164,7 +166,10 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=None,
         metavar="YAML",
-        help="Path to bench.yaml specifying ops per domain (mutually exclusive with op_file)",
+        help=(
+            "Path to bench.yaml specifying ops per domain (mutually exclusive with "
+            "op_file)"
+        ),
     )
     parser.add_argument(
         "-i",
@@ -191,12 +196,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--synth-model",
         default="openai-responses:gpt-5.2-codex",
-        help="Pydantic AI model string for synthesis (e.g. 'openai-responses:gpt-5.1-codex-mini', 'openai:gpt-4o', 'anthropic:claude-sonnet-4-5')",
+        help=(
+            "Pydantic AI model string for synthesis (e.g. "
+            "'openai-responses:gpt-5.1-codex-mini', 'openai:gpt-4o', "
+            "'anthropic:claude-sonnet-4-5')"
+        ),
     )
     parser.add_argument(
         "--library-model",
         default="openai-responses:gpt-5.1-codex-mini",
-        help="Pydantic AI model string for library learning (same format as --synth-model)",
+        help=(
+            "Pydantic AI model string for library learning (same format as --synth-model)"
+        ),
     )
     parser.add_argument(
         "--stitch",
@@ -219,25 +230,37 @@ def parse_args() -> argparse.Namespace:
         "--meet-instructions",
         type=Path,
         default=Path(__file__).parent / "md" / "meet_instructions.md",
-        help="Path to agent instructions for meet mode (default: agent/md/meet_instructions.md)",
+        help=(
+            "Path to agent instructions for meet mode (default: "
+            "agent/md/meet_instructions.md)"
+        ),
     )
     parser.add_argument(
         "--library-instructions",
         type=Path,
         default=Path(__file__).parent / "md" / "library_instructions.md",
-        help="Path to library agent instructions file (default: agent/md/library_instructions.md)",
+        help=(
+            "Path to library agent instructions file (default: "
+            "agent/md/library_instructions.md)"
+        ),
     )
     parser.add_argument(
         "--compress-instructions",
         type=Path,
         default=Path(__file__).parent / "md" / "compress_instructions.md",
-        help="Path to compress agent instructions file (default: agent/md/compress_instructions.md)",
+        help=(
+            "Path to compress agent instructions file (default: "
+            "agent/md/compress_instructions.md)"
+        ),
     )
     parser.add_argument(
         "--autodoc-instructions",
         type=Path,
         default=Path(__file__).parent / "md" / "autodoc_instructions.md",
-        help="Path to autodoc agent instructions file (default: agent/md/autodoc_instructions.md)",
+        help=(
+            "Path to autodoc agent instructions file (default: "
+            "agent/md/autodoc_instructions.md)"
+        ),
     )
     parser.add_argument(
         "--library-prompt",

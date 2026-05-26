@@ -57,11 +57,13 @@ def _run_agent_learn(
         return "\n".join([str(s) for s in corpus])
 
     def get_dialect_spec() -> str:
-        """Return the transfer dialect specification (types, allowed operators, and semantics)."""
+        """Return the transfer dialect specification (types, allowed operators, and
+        semantics)."""
         return spec_path.read_text(encoding="utf-8")
 
     def list_library_functions() -> str:
-        """List available library functions as JSON dictionary of func names and docstrings"""
+        """List available library functions as JSON dictionary of func names and
+        docstrings"""
         funcs = {
             func.function_name: func.docstring for func in previous_library.functions
         }
@@ -76,7 +78,8 @@ def _run_agent_learn(
         raise ValueError("name must refer to a function in the library")
 
     def search_library_functions(query: str, top_k: int = 3) -> str:
-        """Search library functions by substring. Returns JSON array of matches with function name and docstring."""
+        """Search library functions by substring. Returns JSON array of matches with
+        function name and docstring."""
         if top_k <= 0:
             return "[]"
         q = query.strip()
@@ -117,9 +120,9 @@ def _run_agent_learn(
     soft_limit = max_turns - 2
     filled_prompt = fill_template(prompt, domain, fragment)
     prompt_with_limit = (
-        f"{filled_prompt}\nYou have at most {soft_limit} iterations to complete this task. "
-        "If you are about to exceed this limit, stop and return the library you have "
-        "generated so far."
+        f"{filled_prompt}\nYou have at most {soft_limit} iterations to complete this "
+        "task. If you are about to exceed this limit, stop and return the library you "
+        "have generated so far."
     )
     try:
         result = agent.run_sync(
@@ -143,19 +146,20 @@ def _name_one_function(
     domain: AbstractDomain,
     fragment: DomainFragment,
 ) -> tuple[LibraryFunction | None, object]:
-    """Given the source for an MLIR function, provide a name and docstring for it agentically."""
+    """Given the source for an MLIR function, provide a name and docstring for it
+    agentically."""
     del api_key  # Reserved for future model/provider auth parity.
 
     soft_limit = max_turns - 2
     prompt = (
-        "Name and document the MLIR function. Call get_function_code() to fetch it, "
-        "look up any func.call callees with get_library_function(), and consult "
+        "Name and document the MLIR function. Call get_function_code() to fetch it, look "
+        "up any func.call callees with get_library_function(), and consult "
         "get_dialect_spec() if needed. Return a snake_case function_name and a "
         "one-to-two sentence docstring describing what the function computes "
         "semantically."
-        f"\nYou have at most {soft_limit} iterations to complete this task. If you "
-        "are about to exceed this limit, stop and return the function_name and "
-        "docstring you have so far."
+        f"\nYou have at most {soft_limit} iterations to complete this task. If you are "
+        "about to exceed this limit, stop and return the function_name and docstring you "
+        "have so far."
     )
 
     def get_function_code() -> str:
@@ -171,7 +175,8 @@ def _name_one_function(
         raise ValueError("name must refer to a function in the library")
 
     def get_dialect_spec() -> str:
-        """Return the transfer dialect specification (types, allowed operators, and semantics)."""
+        """Return the transfer dialect specification (types, allowed operators, and
+        semantics)."""
         return spec_path.read_text(encoding="utf-8")
 
     instructions_text = fill_template(
@@ -228,7 +233,8 @@ def run_stitch_learn(
     args,
     api_key: str,
 ) -> LibraryState:
-    """Learns library functions with Stitch. Learns func names and docstring agentically."""
+    """Learns library functions with Stitch. Learns func names and docstring
+    agentically."""
 
     print(f"Library learning with Stitch and autodoc agent, version {version}")
 
@@ -253,7 +259,10 @@ def run_stitch_learn(
     hits = [h for h in result.hits if h.pattern.inst_count >= 2]
     stitch_log = ""
     for hit in hits:
-        stitch_log += f"=== utility={hit.utility} | size = {hit.pattern.inst_count} | {hit.total_matches} matches ===\n"
+        stitch_log += (
+            f"=== utility={hit.utility} | size = {hit.pattern.inst_count} | "
+            "{hit.total_matches} matches ===\n"
+        )
         stitch_log += f"{hit.pattern}\n"
 
     dump_path = save_file(
@@ -350,7 +359,11 @@ def main():
     parser.add_argument(
         "--library-model",
         default="openai-responses:gpt-5.1-codex-mini",
-        help="Pydantic AI model string for library learning (e.g. 'openai-responses:gpt-5.1-codex-mini', 'openai:gpt-4o', 'anthropic:claude-sonnet-4-5')",
+        help=(
+            "Pydantic AI model string for library learning (e.g. "
+            "'openai-responses:gpt-5.1-codex-mini', 'openai:gpt-4o', "
+            "'anthropic:claude-sonnet-4-5')"
+        ),
     )
     parser.add_argument(
         "--stitch",
@@ -361,19 +374,28 @@ def main():
         "--library-instructions",
         type=Path,
         default=Path(__file__).parent / "md" / "library_instructions.md",
-        help="Path to library agent instructions file (default: agent/md/library_instructions.md)",
+        help=(
+            "Path to library agent instructions file (default: "
+            "agent/md/library_instructions.md)"
+        ),
     )
     parser.add_argument(
         "--autodoc-instructions",
         type=Path,
         default=Path(__file__).parent / "md" / "autodoc_instructions.md",
-        help="Path to autodoc agent instructions file (default: agent/md/autodoc_instructions.md)",
+        help=(
+            "Path to autodoc agent instructions file (default: "
+            "agent/md/autodoc_instructions.md)"
+        ),
     )
     parser.add_argument(
         "--library-prompt",
         type=Path,
         default=Path(__file__).parent / "md" / "library_prompt.md",
-        help="Path to library learning prompt template (default: agent/md/library_prompt.md)",
+        help=(
+            "Path to library learning prompt template (default: "
+            "agent/md/library_prompt.md)"
+        ),
     )
     parser.add_argument(
         "--spec",
