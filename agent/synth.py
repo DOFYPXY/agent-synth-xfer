@@ -175,41 +175,47 @@ class SynthesisAgent:
                 f"[{task.op_name.upper()}] [TOOL] search_mlir_examples: {query!r}",
                 flush=True,
             )
+            top_k = 3
             if top_k <= 0:
                 return "[]"
             q = query.strip()
             if not q:
                 return "[]"
             matches: list[dict] = []
-            for domain in self._examples.domains():
-                for ex in self._examples[domain]:
-                    idx = ex.text.find(q.lower())
-                    if idx == -1:
-                        continue
-                    start = max(0, idx - 200)
-                    end = min(len(ex.text), idx + 200)
-                    matches.append(
-                        {
-                            "name": f"{domain}/{ex.name}",
-                            "start": start,
-                            "end": end,
-                            "snippet": ex.text[start:end],
-                        }
-                    )
-                    if len(matches) >= top_k:
-                        break
+            for ex in self._examples:
+                idx = ex.text.find(q.lower())
+                if idx == -1:
+                    continue
+                start = max(0, idx - 200)
+                end = min(len(ex.text), idx + 200)
+                matches.append(
+                    {
+                        "name": ex.name,
+                        "start": start,
+                        "end": end,
+                        "snippet": ex.text[start:end],
+                    }
+                )
+                if len(matches) >= top_k:
+                    break
             return json.dumps(matches)
 
         @SynthesisAgent.base_toolset.tool_plain
         def run_eval_tool(transformer_mlir: str) -> str:
-            """Evaluate the generated transformer MLIR for the current operation (named @<DomainName>_<op>). Pass the raw MLIR code as a string. Uses `--exact-bw` bitwidths from the CLI (default 8).
+            """Evaluate the generated transformer MLIR for the current operation (named
+            @<DomainName>_<op>). Pass the raw MLIR code as a string. Uses `--exact-bw`
+            bitwidths from the CLI (default 8).
 
             First line is always a short summary:
             - Sound %: fraction of inputs where the abstract output is sound
-            - Exact %: fraction where the result matches the optimal transfer (full precision)
+            - Exact %: fraction where the result matches the optimal transfer (full
+              precision)
             - Dist: sound-distance metric for this eval
 
-            If the transformer is not fully sound or not fully exact, following lines may include a short legend and up to a few concrete counterexamples per bitwidth (unsound vs imprecise), labeled with bw=..., so you can see inputs, your abstract output, and the optimal abstract output.
+            If the transformer is not fully sound or not fully exact, following lines may
+            include a short legend and up to a few concrete counterexamples per bitwidth
+            (unsound vs imprecise), labeled with bw=..., so you can see inputs, your
+            abstract output, and the optimal abstract output.
             """
             print(f"[{task.op_name.upper()}] [TOOL] run_eval_tool", flush=True)
             summary, eval_result = eval_transformer(
@@ -437,8 +443,9 @@ class SynthesisAgent:
             model=args.synth_model,
         )
 
-    async def run(self, round_num: int) -> tuple[object, list[str]]:
-        """Run one synthesis round. Returns (final_output, run_result, inp, evalled_transformers)."""
+    async def run(self, round_num: int, num_rounds: int) -> tuple[object, list[str]]:
+        """Run one synthesis round. Returns (final_output, run_result, inp,
+        evalled_transformers)."""
         self._soln_iters = []
         self._current_round = round_num
         self._eval_call_idx = 0
@@ -491,7 +498,11 @@ class SynthesisAgent:
             user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
 
         soft_limit = self._args.max_turns - 2
-        user_content += f"\nYou have at most {soft_limit} iterations to complete this task. If you are about to exceed this limit, stop and return the MLIR solution you have generated so far."
+        user_content += (
+            f"\nYou have at most {soft_limit} iterations to complete this task. If you "
+            "are about to exceed this limit, stop and return the MLIR solution you have "
+            "generated so far."
+        )
         try:
             result = await self._agent.run(
                 user_content,
