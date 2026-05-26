@@ -14,6 +14,7 @@ from synth_xfer._util.domain import AbstractDomain
 
 from .prompts import DomainFragment, fill_template, load_domain_fragment
 from .util import (
+    CollectiveLibrary,
     EvalArgs,
     ExampleContainer,
     LibraryState,
@@ -49,7 +50,7 @@ class SynthesisAgent:
     """One persistent agent per synthesis task, reused across library-learning rounds."""
 
     base_toolset = FunctionToolset()
-    r1_toolset = FunctionToolset()
+    collective_toolset = FunctionToolset()
     ll_toolset = FunctionToolset()
     meet_toolset = FunctionToolset()
 
@@ -70,6 +71,7 @@ class SynthesisAgent:
         self._eval_call_idx: int = 0
         self._eval_args = eval_args
         self._examples = current_examples
+        self._sibling_transformers = CollectiveLibrary(results={})
         self._domain = eval_args.domain
         self._domain_fragment = load_domain_fragment(args.domains_dir, self._domain)
         self._agent = self._build_agent(args, api_key)
@@ -83,6 +85,15 @@ class SynthesisAgent:
     def update_examples(self, new_examples: ExampleContainer) -> None:
         """Update the examples used by this agent's tools."""
         self._examples = new_examples
+
+    def update_siblings(self, new_siblings: CollectiveLibrary) -> None:
+        """Update the collective library used by this agent's tools."""
+        print(
+            f"[{self._task.op_name.upper()}] [DEBUG] Updated siblings: "
+            f"{' '.join(new_siblings.op_names())}",
+            flush=True,
+        )
+        self._sibling_transformers = new_siblings
 
     def _build_agent(self, args, api_key: str) -> Agent:
         del api_key  # Reserved for future model/provider auth parity.
@@ -143,24 +154,15 @@ class SynthesisAgent:
 
         @SynthesisAgent.base_toolset.tool_plain
         def get_mlir_example(name: str) -> str:
-            """Return the contents of one example transformer by name.
-
-            Use the "<domain>/<name>" form returned by list_examples (e.g.
-            "{DOMAIN}/top" or "shared/ex_0_827_109").
-            """
-            print(f"[{task.op_name.upper()}] [TOOL] get_example: {name!r}", flush=True)
-            if "/" not in name:
-                for domain in self._examples.domains():
-                    for ex in self._examples[domain]:
-                        if name == ex.name:
-                            return ex.text
-                return f"Error: example {name!r} does not exist. Call list_examples() to see available examples."
-
-            domain, ex_name, *_ = name.split("/")
-            if domain not in self._examples.domains():
-                return "Error: domain name must refer to a valid under the domain in examples"
-            for ex in self._examples[domain]:
-                if ex.name == ex_name:
+            """Return the MLIR source of an example program by name. Use the name
+            returned by list_mlir_examples()."""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] get_mlir_example: {name!r}", flush=True
+            )
+            if not name.endswith(".mlir"):
+                name += ".mlir"
+            for ex in self._examples:
+                if name == ex.name:
                     return ex.text
             return (
                 f"Error: example {name!r} does not exist. Call list_mlir_examples() to "
@@ -449,6 +451,9 @@ class SynthesisAgent:
         self._soln_iters = []
         self._current_round = round_num
         self._eval_call_idx = 0
+        toolsets = [SynthesisAgent.base_toolset]
+        if self._args.meet:
+            toolsets += [SynthesisAgent.meet_toolset]
         if round_num <= 0:
             user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
         elif self._args.collective_learn:
@@ -507,6 +512,7 @@ class SynthesisAgent:
             result = await self._agent.run(
                 user_content,
                 usage_limits=UsageLimits(request_limit=self._args.max_turns),
+                toolsets=toolsets,
             )
         except UsageLimitExceeded as e:
             print(
@@ -520,6 +526,7 @@ class SynthesisAgent:
 async def run_single_synthesis_task(
     synth_agent: SynthesisAgent,
     round_num: int,
+    num_rounds: int,
     args,
 ) -> SynthesisResult:
     """Run one synthesis task with the persistent agent."""
@@ -537,7 +544,7 @@ async def run_single_synthesis_task(
     else:
         print(f"{tag} Using model: {args.synth_model}")
         t0 = time.monotonic()
-        run_result, soln_iters = await synth_agent.run(round_num)
+        run_result, soln_iters = await synth_agent.run(round_num, num_rounds)
         synthesis_time = time.monotonic() - t0
 
     if not args.mock_synth and run_result is not None:
@@ -598,6 +605,7 @@ async def run_synthesis_tasks(
     synth_agents: dict[str, SynthesisAgent],
     tasks: list[SynthesisTask],
     round_num: int,
+    num_rounds: int,
     args,
 ) -> list[SynthesisResult]:
     """Run synthesis tasks either in parallel or sequentially based on args.parallel."""
@@ -605,7 +613,9 @@ async def run_synthesis_tasks(
         return list(
             await asyncio.gather(
                 *[
-                    run_single_synthesis_task(synth_agents[t.op_name], round_num, args)
+                    run_single_synthesis_task(
+                        synth_agents[t.op_name], round_num, num_rounds, args
+                    )
                     for t in tasks
                 ]
             )
@@ -613,6 +623,8 @@ async def run_synthesis_tasks(
     results = []
     for task in tasks:
         results.append(
-            await run_single_synthesis_task(synth_agents[task.op_name], round_num, args)
+            await run_single_synthesis_task(
+                synth_agents[task.op_name], round_num, num_rounds, args
+            )
         )
     return results
