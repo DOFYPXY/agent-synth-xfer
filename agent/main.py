@@ -194,7 +194,8 @@ def build_tasks_and_eval_args(
         op_name = extract_op_name(str(op_path))
         if op_name in eval_args_by_op:
             raise ValueError(
-                f"Duplicate op '{op_name}' inferred from --input datasets; each input TSV must target a distinct op"
+                f"Duplicate op '{op_name}' inferred from --input datasets; each input "
+                "TSV must target a distinct op"
             )
 
         task = SynthesisTask(op_file=str(op_path), op_name=op_name)
