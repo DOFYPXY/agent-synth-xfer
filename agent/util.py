@@ -1,6 +1,5 @@
 """Agent utilities."""
 
-from collections import defaultdict
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -104,21 +103,23 @@ class Example:
 
 @dataclass
 class ExampleContainer:
-    examples: dict[str, list[Example]]
+    examples: list[Example]
 
-    def add(self, new_ex: Example, domain: str) -> None:
-        if domain in self.examples:
-            self.examples[domain] = [
-                e for e in self.examples[domain] if e.name != new_ex.name
-            ] + [new_ex]
-        else:
-            self.examples[domain] = [new_ex]
+    def add(self, new_ex: Example) -> None:
+        self.examples = [e for e in self.examples if e.name != new_ex.name] + [new_ex]
 
-    def domains(self) -> list[str]:
-        return list(self.examples.keys())
+    def names(self) -> list[str]:
+        return [ex.name for ex in self.examples]
 
-    def __getitem__(self, key: str) -> list[Example]:
-        return self.examples[key]
+    def __getitem__(self, name: str) -> Example | None:
+        for ex in self.examples:
+            if ex.name == name:
+                return ex
+        return None
+
+    def __iter__(self):
+        for ex in self.examples:
+            yield ex
 
 
 def validate_library_functions(
@@ -154,6 +155,19 @@ class CollectiveLibrary:
                     )
                 )
         return LibraryState(functions=funcs)
+
+    def exclude(self, mask: list[str]) -> "CollectiveLibrary":
+        masked_results = {}
+        for op_name, result in self.results.items():
+            if op_name not in mask and result.solution_text:
+                masked_results[op_name] = result
+        return CollectiveLibrary(results=masked_results)
+
+    def op_names(self) -> list[str]:
+        return list(self.results.keys())
+
+    def __getitem__(self, op_name: str) -> SynthesisResult:
+        return self.results[op_name]
 
     def update(self, results: list[SynthesisResult]) -> None:
         """add new results and update ones with greater exactness"""
@@ -254,10 +268,12 @@ def load_initial_library(
     """
 
     if library_dir is None:
+        print("[DEBUG] Library functions loaded: None")
         return LibraryState(functions=[])
 
     domain_dir = library_dir / domain.name
     if not domain_dir.is_dir():
+        print("[DEBUG] Library functions loaded: None")
         return LibraryState(functions=[])
 
     functions = []
@@ -268,34 +284,39 @@ def load_initial_library(
         if func is not None:
             functions.append(func)
 
+    libraries_debug = [f.function_name for f in functions]
+    print(f"[DEBUG] Library functions loaded: {' '.join(libraries_debug)}")
+
     return LibraryState(functions=functions)
 
 
-def load_examples(examples_dir: Path | None) -> ExampleContainer:
+def load_examples(examples_dir: Path | None, domains: list[str]) -> ExampleContainer:
     if examples_dir is None:
-        return ExampleContainer(examples={})
+        print("[DEBUG] Examples loaded: None")
+        return ExampleContainer(examples=[])
 
     if not examples_dir.is_dir():
         raise Exception("--examples-dir is not a directory")
 
-    examples: dict[str, list[Example]] = defaultdict(list)
+    examples: list[Example] = []
 
     # Loop through and filter for directories only
     for domain in examples_dir.iterdir():
-        if domain.is_dir():
+        if domain.is_dir() and domain.name in domains:
             domain_dir = examples_dir / domain
             paths = sorted(domain_dir.glob("*.mlir"))
-            for path in paths:
+            for i, path in enumerate(paths):
                 text = path.read_text()
-                func_name_matches = re.search(
-                    r"func\.func\s+@([a-zA-Z_][a-zA-Z0-9_\.]*)", text
-                )
-                examples[str(domain)].append(
+                examples.append(
                     Example(
-                        name=func_name_matches.group(1) if func_name_matches else "",
+                        # name.mlir probs and no domain
+                        name=path.name,
                         text=text,
                     )
                 )
+
+    examples_debug = [ex.name for ex in examples]
+    print(f"[DEBUG] Examples loaded: {' '.join(examples_debug)}")
 
     return ExampleContainer(examples=examples)
 
