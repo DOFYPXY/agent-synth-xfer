@@ -457,10 +457,6 @@ class SynthesisAgent:
                 domain,
                 self._domain_fragment,
             ),
-            toolsets=[
-                self.base_toolset,
-                *([self.meet_toolset] if args.meet else []),
-            ],
             model=args.synth_model,
         )
 
