@@ -353,7 +353,8 @@ def dump_library(lib: LibraryState, out_dir: Path) -> Path:
 
 
 def _extract_module_body(mlir: str) -> str:
-    """Extract content inside the outermost builtin.module { } block, dedented by 2 spaces."""
+    """Extract content inside the outermost builtin.module { } block, dedented by 2
+    spaces."""
     if "builtin.module" not in mlir:
         return mlir
     start = mlir.index("{") + 1
@@ -385,7 +386,8 @@ def merge_library_text(mod1: str, mod2: str) -> str:
 def _format_eval_examples_for_agent(
     eval_result: EvalResult, domain: AbstractDomain
 ) -> str:
-    """Optional multi-line suffix: legend plus unsound/imprecise CaseExample lines per bitwidth."""
+    """Optional multi-line suffix: legend plus unsound/imprecise CaseExample lines per
+    bitwidth."""
     if not any(
         res.unsound_examples or res.imprecise_examples for res in eval_result.per_bit_res
     ):
@@ -395,13 +397,16 @@ def _format_eval_examples_for_agent(
         "",
         "Counterexamples:",
         "How to read each example line:",
-        "  • The `( ... )` before `->` lists abstract inputs in MLIR argument order: first = %0, then %1, and so on.",
-        "  • After `->`: your abstract output in this eval; `best` is the optimal abstract output for that input.",
+        "  • The `( ... )` before `->` lists abstract inputs in MLIR argument order: "
+        "first = %0, then %1, and so on.",
+        "  • After `->`: your abstract output in this eval; `best` is the optimal "
+        "abstract output for that input.",
     ]
     if domain == AbstractDomain.KnownBits:
         lines.extend(
             [
-                "  • KnownBits: each input/output is one string of length = bw above; bits are MSB→LSB (left to right). "
+                "  • KnownBits: each input/output is one string of length = bw above; "
+                "bits are MSB→LSB (left to right). "
                 "`0` and `1` are known; `?` is unknown.",
             ]
         )
@@ -426,10 +431,10 @@ def _format_eval_examples_for_agent(
     lines.extend(
         [
             "",
-            "Unsound: the abstract output does not soundly cover the true concrete result; "
-            "`best` is the optimal abstract output for that input.",
-            "Imprecise: still sound but less precise than optimal; `dist` is precision loss vs "
-            "optimal (0 = exact).",
+            "Unsound: the abstract output does not soundly cover the true concrete "
+            "result; `best` is the optimal abstract output for that input.",
+            "Imprecise: still sound but less precise than optimal; `dist` is precision "
+            "loss vs optimal (0 = exact).",
             "",
         ]
     )

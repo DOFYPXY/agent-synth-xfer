@@ -99,8 +99,10 @@ class SynthesisAgent:
             """Return JSON with op_name, op_file, and op_content.
 
             op_content is the MLIR module from op_file and includes:
-            - concrete_op: the concrete operator whose transfer function you must synthesize.
-            - op_constraint (optional): a predicate over concrete inputs; concretizations that violate it are out of scope.
+            - concrete_op: the concrete operator whose transfer function you must
+              synthesize.
+            - op_constraint (optional): a predicate over concrete inputs; concretizations
+              that violate it are out of scope.
             """
             print(f"[{task.op_name.upper()}] [TOOL] get_task_bundle", flush=True)
             op_path = Path(task.op_file)
@@ -123,7 +125,9 @@ class SynthesisAgent:
 
         @SynthesisAgent.base_toolset.tool_plain
         def get_dialect_spec() -> str:
-            """Return the transfer dialect specification (types, allowed operators, and semantics). Use only operators listed here; do not introduce unsupported constructs (for example, loops)."""
+            """Return the transfer dialect specification (types, allowed operators, and
+            semantics). Use only operators listed here; do not introduce unsupported
+            constructs (for example, loops)."""
             print(f"[{task.op_name.upper()}] [TOOL] get_dialect_spec", flush=True)
             if not spec_path.is_file():
                 return f"Error: spec file {str(spec_path)!r} does not exist."
@@ -236,7 +240,8 @@ class SynthesisAgent:
             - bw=<n>: UNSOUND, counterexample: ...
             - bw=<n>: TIMEOUT
 
-            Use this AFTER `run_eval_tool` reports 100% sound to confirm soundness symbolically.
+            Use this AFTER `run_eval_tool` reports 100% sound to confirm soundness
+            symbolically.
             """
             print(f"[{task.op_name.upper()}] [TOOL] run_verify_tool", flush=True)
             summary, _ = verify_transformer(
@@ -436,7 +441,8 @@ async def run_single_synthesis_task(
     eval_time = time.monotonic() - eval_t0
     print(f"{tag} Eval result: {eval_summary}")
     save_file(
-        f"synthesis_time: {synthesis_time:.2f}s\neval_time: {eval_time:.2f}s\n\n{eval_summary}",
+        f"synthesis_time: {synthesis_time:.2f}s\n"
+        f"eval_time: {eval_time:.2f}s\n\n{eval_summary}",
         op_output_dir,
         f"r{round_num}_{synth_agent._task.op_name}_eval.txt",
     )
