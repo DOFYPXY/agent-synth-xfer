@@ -67,11 +67,11 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
 
     args.domain_enum = AbstractDomain[args.domain] if args.domain is not None else None
 
-    if bool(args.collective_learn):
+    if bool(args.no_ll):
+        if bool(args.compress):
+            parser.error("Library learning must be enabled for --compress")
         if bool(args.stitch):
-            parser.error("--stitch and --collective-learn are mutually exclusive")
-        if bool(args.no_learn):
-            parser.error("--no-learn and --collective-learn are mutually exclusive")
+            parser.error("Library learning must be enabled for --stitch")
 
     if has_input:
         if has_benchmark:
@@ -362,7 +362,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--collective-learn",
         action="store_true",
-        help="Instead of library learning, just pass in previous round of transformers",
+        help="Pass the previous round of transformers into each SynthesisAgent",
     )
     parser.add_argument(
         "--mock-synth",
@@ -373,9 +373,9 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--no-learn",
+        "--no-ll",
         action="store_true",
-        help="Skip the library learning step after each synthesis round",
+        help="Do not perform any library learning",
     )
     args = parser.parse_args()
     _validate_args(parser, args)
