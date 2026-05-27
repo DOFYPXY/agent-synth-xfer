@@ -114,6 +114,7 @@ def run_library_learning_loop(
                         version=round_idx + 1,
                         previous_library=library,
                         synthesis_results=latest_results,
+                        examples=examples,
                         args=args,
                         api_key=api_key,
                     )
@@ -135,6 +136,7 @@ def run_library_learning_loop(
                     version=round_idx + 1,
                     previous_library=library,
                     synthesis_results=latest_results,
+                    examples=examples,
                     args=args,
                     api_key=api_key,
                 )
