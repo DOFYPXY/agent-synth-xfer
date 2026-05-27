@@ -65,9 +65,14 @@ def run_library_learning_loop(
         sep = "=" * 60
         print(f"\n{sep}\n ROUND {round_idx}\n")
 
-        tasks_to_run = [t for t in tasks if t.op_name not in perfect_ops]
-        for op_name in perfect_ops:
-            print(f"[{op_name.upper()}] Skipping round {round_idx}: already perfect")
+        if round_idx == num_rounds and args.collective_learn and not args.no_ll:
+            # All ops are re-run after library learning
+            tasks_to_run = tasks
+        else:
+            tasks_to_run = [t for t in tasks if t.op_name not in perfect_ops]
+            for op_name in perfect_ops:
+                print(f"[{op_name.upper()}] Skipping round {round_idx}: already perfect")
+
         latest_results = asyncio.run(
             run_synthesis_tasks(synth_agents, tasks_to_run, round_idx, num_rounds, args)
         )
@@ -92,13 +97,10 @@ def run_library_learning_loop(
         # Xuanyu: maybe when meet is enabled, not only the latest solution but the entire
         # solution set should be sent to the library learning.
         if args.collective_learn:
-            if round_idx < num_rounds or args.no_ll:
-                collective_library.update(latest_results)
-                for agent in synth_agents.values():
-                    agent.update_siblings(
-                        collective_library.exclude([agent._task.op_name])
-                    )
-            else:
+            collective_library.update(latest_results)
+            for agent in synth_agents.values():
+                agent.update_siblings(collective_library.exclude([agent._task.op_name]))
+            if round_idx == num_rounds - 1 and not args.no_ll:
                 if args.stitch:
                     library = run_stitch_learn(
                         version=round_idx + 1,
