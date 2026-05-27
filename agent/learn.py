@@ -15,6 +15,7 @@ from synth_xfer._util.domain import AbstractDomain
 
 from .prompts import DomainFragment, fill_template, load_domain_fragment
 from .util import (
+    ExampleContainer,
     FunctionDocumentation,
     LibraryFunction,
     LibraryState,
@@ -23,6 +24,7 @@ from .util import (
     dump_library,
     extract_op_name,
     get_api_key,
+    load_examples,
     load_initial_library,
     save_file,
     summarize_token_usage,
@@ -35,6 +37,7 @@ def _run_agent_learn(
     api_key: str,
     previous_library: LibraryState,
     synthesis_results: list[SynthesisResult],
+    examples: ExampleContainer,
     model: str,
     spec_path: Path,
     instructions_path: Path,
@@ -59,11 +62,13 @@ def _run_agent_learn(
     def get_dialect_spec() -> str:
         """Return the transfer dialect specification (types, allowed operators, and
         semantics)."""
+        print("[LIBRARY] [TOOL] get_dialect_spec", flush=True)
         return spec_path.read_text(encoding="utf-8")
 
     def list_library_functions() -> str:
         """List available library functions as JSON dictionary of func names and
         docstrings"""
+        print("[LIBRARY] [TOOL] list_library_functions", flush=True)
         funcs = {
             func.function_name: func.docstring for func in previous_library.functions
         }
@@ -71,15 +76,18 @@ def _run_agent_learn(
 
     def get_library_function(name: str) -> str:
         """Return the source of a function by its name"""
+        print(f"[LIBRARY] [TOOL] get_library_function: {name}")
         for func in previous_library.functions:
             if func.function_name == name:
                 return func.source
 
         raise ValueError("name must refer to a function in the library")
 
-    def search_library_functions(query: str, top_k: int = 3) -> str:
+    def search_library_functions(query: str) -> str:
         """Search library functions by substring. Returns JSON array of matches with
         function name and docstring."""
+        print(f"[LIBRARY] [TOOL] search_library_functions: {query}")
+        top_k = 3
         if top_k <= 0:
             return "[]"
         q = query.strip()
@@ -100,6 +108,27 @@ def _run_agent_learn(
                 break
         return json.dumps(matches)
 
+    def list_mlir_examples() -> str:
+        """List names of MLIR example programs for this domain. Use get_mlir_example(name)
+        to retrieve one. Check these before proposing library functions — do not extract
+        a helper that merely duplicates a pattern already demonstrated in an example."""
+        print("[LIBRARY] [TOOL] list_mlir_examples", flush=True)
+        return json.dumps(examples.names())
+
+    def get_mlir_example(name: str) -> str:
+        """Return the MLIR source of an example program by name. Use the name returned
+        by list_mlir_examples()."""
+        print(f"[LIBRARY] [TOOL] get_mlir_example: {name!r}", flush=True)
+        if not name.endswith(".mlir"):
+            name += ".mlir"
+        for ex in examples:
+            if name == ex.name:
+                return ex.text
+        return (
+            f"Error: example {name!r} does not exist. Call list_mlir_examples() to "
+            "see available examples."
+        )
+
     instructions_text = fill_template(
         instructions_path.read_text(encoding="utf-8").strip(), domain, fragment
     )
@@ -112,6 +141,8 @@ def _run_agent_learn(
             list_library_functions,
             get_library_function,
             search_library_functions,
+            list_mlir_examples,
+            get_mlir_example,
         ],
         model=model,
         output_type=LibraryState,
@@ -303,6 +334,7 @@ def run_library_learn_task(
     version: int,
     previous_library: LibraryState,
     synthesis_results: list[SynthesisResult],
+    examples: ExampleContainer,
     args,
     api_key: str,
 ) -> LibraryState:
@@ -322,6 +354,7 @@ def run_library_learn_task(
         api_key=api_key,
         previous_library=previous_library,
         synthesis_results=synthesis_results,
+        examples=examples,
         model=args.library_model,
         spec_path=args.spec,
         instructions_path=args.library_instructions,
@@ -486,6 +519,7 @@ def main():
 
     api_key = get_api_key()
     lib = load_initial_library(args.library_dir, args.domain_enum)
+    examples = load_examples(args.examples_dir, [str(args.domain_enum)])
 
     for rnd in range(args.rounds):
         if args.stitch:
@@ -503,6 +537,7 @@ def main():
                 version=rnd,
                 previous_library=lib,
                 synthesis_results=corpus,
+                examples=examples,
                 args=args,
                 api_key=api_key,
             )
