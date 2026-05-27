@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
@@ -108,8 +108,8 @@ class SynthesisAgent:
     def update_siblings(self, new_siblings: CollectiveLibrary) -> None:
         """Update the collective library used by this agent's tools."""
         print(
-            f"[{self._task.op_name.upper()}] [DEBUG] Updated siblings: "
-            f"{' '.join(new_siblings.op_names())}",
+            f"[DEBUG] [{self._task.op_name.upper()}] CollectiveLibrary contains: "
+            f"{', '.join(new_siblings.op_names())}",
             flush=True,
         )
         self._sibling_transformers = new_siblings
@@ -482,7 +482,7 @@ class SynthesisAgent:
                     "any useful strategies to your operator. Then revise your current "
                     "solution."
                 )
-            elif round_num == (num_rounds - 1) and not self._args.no_ll:
+            elif round_num == num_rounds and not self._args.no_ll:
                 toolsets += [self.ll_toolset]
                 user_content = (
                     "You have been provided the list_library_functions() and "
@@ -524,17 +524,19 @@ class SynthesisAgent:
             "generated so far."
         )
         try:
+            available_tools = []
+            for t in toolsets:
+                available_tools += list(t.tools.keys())
+            print(
+                f"[DEBUG] [{self._task.op_name.upper()}] Tools available to agent: "
+                f"{', '.join(available_tools)}"
+            )
+
             result = await self._agent.run(
                 user_content,
                 usage_limits=UsageLimits(request_limit=self._args.max_turns),
                 toolsets=toolsets,
             )
-        except UsageLimitExceeded as e:
-            print(
-                f"[{self._task.op_name.upper()}] Request limit hit ({e}); "
-                f"returning {len(self._soln_iters)} solution(s) collected so far."
-            )
-            result = None
         except ModelHTTPError as e:
             if not _is_invalid_prompt_error(e):
                 raise
@@ -542,6 +544,16 @@ class SynthesisAgent:
                 f"[{self._task.op_name.upper()}] Prompt flagged by provider "
                 f"moderation (invalid_prompt); skipping this op and returning "
                 f"{len(self._soln_iters)} solution(s) collected so far."
+        except UsageLimitExceeded as e:
+            print(
+                f"[{self._task.op_name.upper()}] Request limit hit ({e}); "
+                f"returning {len(self._soln_iters)} solution(s) collected so far."
+            )
+            result = None
+        except UnexpectedModelBehavior as e:
+            print(
+                f"[{self._task.op_name.upper()}] Unexpected model behavior ({e}); "
+                f"returning {len(self._soln_iters)} solution(s) collected so far."
             )
             result = None
         return result, list(self._soln_iters)

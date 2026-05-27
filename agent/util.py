@@ -176,6 +176,10 @@ class CollectiveLibrary:
                 op_name = result.task.op_name
                 new_exact = result.eval_result.get_exact_prop()
                 if op_name not in self.results:
+                    print(
+                        f"[DEBUG] {op_name.upper()} added to CollectiveLibrary "
+                        f"(exactness: {new_exact:.2%})"
+                    )
                     self.results[op_name] = result
                 else:
                     existing_eval = self.results[op_name].eval_result
@@ -183,6 +187,11 @@ class CollectiveLibrary:
                         existing_eval is not None
                         and new_exact > existing_eval.get_exact_prop()
                     ):
+                        print(
+                            f"[DEBUG] {op_name.upper()} updated in CollectiveLibrary "
+                            f"(exactness: {existing_eval.get_exact_prop():.2%} -> "
+                            f"{new_exact:.2%})"
+                        )
                         self.results[op_name] = result
 
 
@@ -285,7 +294,7 @@ def load_initial_library(
             functions.append(func)
 
     libraries_debug = [f.function_name for f in functions]
-    print(f"[DEBUG] Library functions loaded: {' '.join(libraries_debug)}")
+    print(f"[DEBUG] Library functions loaded: {', '.join(libraries_debug)}")
 
     return LibraryState(functions=functions)
 
@@ -316,7 +325,7 @@ def load_examples(examples_dir: Path | None, domains: list[str]) -> ExampleConta
                 )
 
     examples_debug = [ex.name for ex in examples]
-    print(f"[DEBUG] Examples loaded: {' '.join(examples_debug)}")
+    print(f"[DEBUG] Examples loaded: {', '.join(examples_debug)}")
 
     return ExampleContainer(examples=examples)
 
