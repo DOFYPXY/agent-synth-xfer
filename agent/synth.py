@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
@@ -24,6 +24,26 @@ from .util import (
     summarize_token_usage,
     verify_transformer,
 )
+
+
+def _is_invalid_prompt_error(e: ModelHTTPError) -> bool:
+    """True if a 400 was the provider's `invalid_prompt` moderation flag.
+
+    OpenAI's Responses API rejects the whole (cumulative) prompt with
+    `code: invalid_prompt` when its input moderation trips, which on long
+    agentic runs is usually a false positive on replayed reasoning/output.
+    """
+    if e.status_code != 400:
+        return False
+    body = e.body
+    if isinstance(body, dict):
+        error = body.get("error")
+        code = body.get("code") or (
+            error.get("code") if isinstance(error, dict) else None
+        )
+        if code == "invalid_prompt":
+            return True
+    return "invalid_prompt" in str(body)
 
 
 def _make_initial_prompt(task: SynthesisTask, domain: AbstractDomain) -> str:
@@ -392,6 +412,15 @@ class SynthesisAgent:
             print(
                 f"[{self._task.op_name.upper()}] Request limit hit ({e}); "
                 f"returning {len(self._soln_iters)} solution(s) collected so far."
+            )
+            result = None
+        except ModelHTTPError as e:
+            if not _is_invalid_prompt_error(e):
+                raise
+            print(
+                f"[{self._task.op_name.upper()}] Prompt flagged by provider "
+                f"moderation (invalid_prompt); skipping this op and returning "
+                f"{len(self._soln_iters)} solution(s) collected so far."
             )
             result = None
         return result, list(self._soln_iters)
