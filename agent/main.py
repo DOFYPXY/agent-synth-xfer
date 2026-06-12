@@ -25,6 +25,7 @@ from .util import (
     get_op_output_dir,
     load_examples,
     load_initial_library,
+    tee_stdout_to_log,
 )
 
 
@@ -244,36 +245,40 @@ def main():
     """Synthesize transformer using selected method."""
     args = parse_args()
 
-    api_key = get_api_key()
+    log_path = Path(args.output) / "run.log"
+    with tee_stdout_to_log(log_path):
+        print(f"Logging stdout/stderr to {log_path}")
 
-    tasks, eval_args_by_op = build_tasks_and_eval_args(args)
+        api_key = get_api_key()
 
-    domain: AbstractDomain = args.domain_enum
-    domain_examples_dir = args.examples_dir / domain.name
-    if not domain_examples_dir.is_dir():
-        raise ValueError(
-            f"--examples-dir: missing per-domain subdirectory "
-            f"{domain_examples_dir} for domain {domain.name}"
+        tasks, eval_args_by_op = build_tasks_and_eval_args(args)
+
+        domain: AbstractDomain = args.domain_enum
+        domain_examples_dir = args.examples_dir / domain.name
+        if not domain_examples_dir.is_dir():
+            raise ValueError(
+                f"--examples-dir: missing per-domain subdirectory "
+                f"{domain_examples_dir} for domain {domain.name}"
+            )
+        domain_fragment_path = args.domains_dir / f"{domain.name}.md"
+        if not domain_fragment_path.is_file():
+            raise ValueError(
+                f"--domains-dir: missing fragment file {domain_fragment_path} "
+                f"for domain {domain.name}"
+            )
+
+        initial_library = load_initial_library(args.library_dir, domain)
+        initial_examples = load_examples(args.examples_dir, [str(domain)])
+
+        final_library, latest_results = run_library_learning_loop(
+            tasks,
+            args.rounds,
+            initial_library,
+            initial_examples,
+            args,
+            api_key,
+            eval_args_by_op,
         )
-    domain_fragment_path = args.domains_dir / f"{domain.name}.md"
-    if not domain_fragment_path.is_file():
-        raise ValueError(
-            f"--domains-dir: missing fragment file {domain_fragment_path} "
-            f"for domain {domain.name}"
-        )
-
-    initial_library = load_initial_library(args.library_dir, domain)
-    initial_examples = load_examples(args.examples_dir, [str(domain)])
-
-    final_library, latest_results = run_library_learning_loop(
-        tasks,
-        args.rounds,
-        initial_library,
-        initial_examples,
-        args,
-        api_key,
-        eval_args_by_op,
-    )
 
     return 0
 

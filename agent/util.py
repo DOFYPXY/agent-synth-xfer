@@ -1,9 +1,12 @@
 """Agent utilities."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import sys
+from typing import TextIO
 
 from pydantic import BaseModel
 from xdsl.dialects.func import FuncOp
@@ -357,6 +360,42 @@ def summarize_token_usage(run_result) -> TokenUsageSummary:
         cached_input_tokens=u.cache_read_tokens or 0,
         output_tokens=u.output_tokens or 0,
     )
+
+
+class _Tee:
+    """Minimal write-through stream: forwards writes to several underlying streams."""
+
+    def __init__(self, *streams: TextIO) -> None:
+        self._streams = streams
+
+    def write(self, data: str) -> int:
+        for s in self._streams:
+            s.write(data)
+        return len(data)
+
+    def flush(self) -> None:
+        for s in self._streams:
+            s.flush()
+
+
+@contextmanager
+def tee_stdout_to_log(log_path: Path):
+    """Mirror everything written to stdout/stderr into `log_path` as well.
+
+    Existing `print(...)` calls are unchanged; they go to the terminal and the log
+    file at once. The file is line-buffered so the log stays current even if the
+    process is killed.
+    """
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+    old_out, old_err = sys.stdout, sys.stderr
+    sys.stdout = _Tee(old_out, log_file)
+    sys.stderr = _Tee(old_err, log_file)
+    try:
+        yield log_path
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
+        log_file.close()
 
 
 def save_file(content: str, dir: Path, file_name: str) -> Path:
