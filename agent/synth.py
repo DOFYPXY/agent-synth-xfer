@@ -5,8 +5,12 @@ import json
 from pathlib import Path
 import time
 
-from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
+from pydantic_ai import Agent, FunctionToolset
+from pydantic_ai.exceptions import (
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
@@ -14,7 +18,9 @@ from synth_xfer._util.domain import AbstractDomain
 
 from .prompts import DomainFragment, fill_template, load_domain_fragment
 from .util import (
+    CollectiveLibrary,
     EvalArgs,
+    ExampleContainer,
     LibraryState,
     SynthesisResult,
     SynthesisTask,
@@ -73,6 +79,7 @@ class SynthesisAgent:
         args,
         api_key: str,
         current_lib: LibraryState,
+        current_examples: ExampleContainer,
         eval_args: EvalArgs,
     ) -> None:
         self._task = task
@@ -82,8 +89,14 @@ class SynthesisAgent:
         self._current_round: int = 0
         self._eval_call_idx: int = 0
         self._eval_args = eval_args
+        self._examples = current_examples
+        self._sibling_transformers = CollectiveLibrary(results={})
         self._domain = eval_args.domain
         self._domain_fragment = load_domain_fragment(args.domains_dir, self._domain)
+        self.base_toolset = FunctionToolset()
+        self.collective_toolset = FunctionToolset()
+        self.ll_toolset = FunctionToolset()
+        self.meet_toolset = FunctionToolset()
         self._agent = self._build_agent(args, api_key)
         self.solution_set = AgentSolutionSet(current_lib, self._domain)
 
@@ -92,32 +105,38 @@ class SynthesisAgent:
         self._library = new_lib
         self.solution_set.library = new_lib
 
+    def update_examples(self, new_examples: ExampleContainer) -> None:
+        """Update the examples used by this agent's tools."""
+        self._examples = new_examples
+
+    def update_siblings(self, new_siblings: CollectiveLibrary) -> None:
+        """Update the collective library used by this agent's tools."""
+        print(
+            f"[DEBUG] [{self._task.op_name.upper()}] CollectiveLibrary contains: "
+            f"{', '.join(new_siblings.op_names())}",
+            flush=True,
+        )
+        self._sibling_transformers = new_siblings
+
     def _build_agent(self, args, api_key: str) -> Agent:
         del api_key  # Reserved for future model/provider auth parity.
         task = self._task
         domain = self._domain
         template_path: Path = args.template
         spec_path: Path = args.spec
-        examples_dir: Path = args.examples_dir
-        domain_examples_dir = examples_dir / domain.name
-        shared_examples_dir = examples_dir / "shared"
         instructions_path: Path = (
             args.meet_instructions if args.meet else args.agent_instructions
         )
 
-        def _example_paths() -> list[Path]:
-            paths: list[Path] = []
-            for d in (domain_examples_dir, shared_examples_dir):
-                if d.is_dir():
-                    paths.extend(sorted(d.glob("*.mlir")))
-            return paths
-
+        @self.base_toolset.tool_plain
         def get_task_bundle() -> str:
             """Return JSON with op_name, op_file, and op_content.
 
             op_content is the MLIR module from op_file and includes:
-            - concrete_op: the concrete operator whose transfer function you must synthesize.
-            - op_constraint (optional): a predicate over concrete inputs; concretizations that violate it are out of scope.
+            - concrete_op: the concrete operator whose transfer function you must
+              synthesize.
+            - op_constraint (optional): a predicate over concrete inputs; concretizations
+              that violate it are out of scope.
             """
             print(f"[{task.op_name.upper()}] [TOOL] get_task_bundle", flush=True)
             op_path = Path(task.op_file)
@@ -130,6 +149,7 @@ class SynthesisAgent:
             }
             return json.dumps(bundle)
 
+        @self.base_toolset.tool_plain
         def get_program_templates() -> str:
             """Return the MLIR output templates (agent/template.mlir)."""
             print(f"[{task.op_name.upper()}] [TOOL] get_program_templates", flush=True)
@@ -137,136 +157,90 @@ class SynthesisAgent:
                 return f"Error: template file {str(template_path)!r} does not exist."
             return template_path.read_text(encoding="utf-8")
 
+        @self.base_toolset.tool_plain
         def get_dialect_spec() -> str:
-            """Return the transfer dialect specification (types, allowed operators, and semantics). Use only operators listed here; do not introduce unsupported constructs (for example, loops)."""
+            """Return the transfer dialect specification (types, allowed operators, and
+            semantics). Use only operators listed here; do not introduce unsupported
+            constructs (for example, loops)."""
             print(f"[{task.op_name.upper()}] [TOOL] get_dialect_spec", flush=True)
             if not spec_path.is_file():
                 return f"Error: spec file {str(spec_path)!r} does not exist."
             return spec_path.read_text(encoding="utf-8")
 
-        def list_library_functions() -> str:
-            """List available library functions as JSON dictionary of func names and docstrings"""
-            print(f"[{task.op_name.upper()}] [TOOL] list_library_functions", flush=True)
-            funcs = {
-                func.function_name: func.docstring for func in self._library.functions
-            }
-            return json.dumps(funcs)
+        @self.base_toolset.tool_plain
+        def list_mlir_examples() -> str:
+            """List names of MLIR example programs demonstrating transfer dialect syntax
+            and patterns. Use get_mlir_example(name) or search_mlir_examples(query) to
+            study them before writing your candidate."""
+            print(f"[{task.op_name.upper()}] [TOOL] list_mlir_examples", flush=True)
+            return json.dumps(self._examples.names())
 
-        def get_library_function(name: str) -> str:
-            """Return the source of a function by its name"""
+        @self.base_toolset.tool_plain
+        def get_mlir_example(name: str) -> str:
+            """Return the MLIR source of an example program by name. Use the name
+            returned by list_mlir_examples()."""
             print(
-                f"[{task.op_name.upper()}] [TOOL] get_library_function: {name!r}",
+                f"[{task.op_name.upper()}] [TOOL] get_mlir_example: {name!r}", flush=True
+            )
+            if not name.endswith(".mlir"):
+                name += ".mlir"
+            for ex in self._examples:
+                if name == ex.name:
+                    return ex.text
+            return (
+                f"Error: example {name!r} does not exist. Call list_mlir_examples() to "
+                "see available examples."
+            )
+
+        @self.base_toolset.tool_plain
+        def search_mlir_examples(query: str) -> str:
+            """Search inside examples by substring 'query' to understand the usage of
+            operators. Returns JSON array of matches with name and snippet."""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] search_mlir_examples: {query!r}",
                 flush=True,
             )
-            for func in self._library.functions:
-                if func.function_name == name:
-                    return func.source
-
-            return f"Error: function {name!r} does not exist in the library. Call list_library_functions() to see available functions."
-
-        def search_library_functions(query: str, top_k: int = 3) -> str:
-            """Search inside library functions by substring 'query' to understand how specific operators are used. Returns JSON array of matches with function name and docstring."""
-            # Xuanyu: I am not sure whether this tool is actually useful, since search_examples show usage of operators.
-            print(
-                f"[{task.op_name.upper()}] [TOOL] search_library_functions: {query!r}",
-                flush=True,
-            )
+            top_k = 3
             if top_k <= 0:
                 return "[]"
             q = query.strip()
             if not q:
                 return "[]"
             matches: list[dict] = []
-            for func in self._library.functions:
-                searchable = f"{func.function_name}\n{func.docstring}\n{func.source}"
-                if searchable.lower().find(q.lower()) == -1:
-                    continue
-                matches.append(
-                    {
-                        "function_name": func.function_name,
-                        "docstring": func.docstring,
-                    }
-                )
-                if len(matches) >= top_k:
-                    break
-            return json.dumps(matches)
-
-        def list_examples() -> str:
-            """List available example transformer files as JSON array of filenames.
-
-            Filenames are prefixed with their subdirectory ("<DomainName>/foo.mlir"
-            or "shared/bar.mlir"); pass the same prefixed name back to get_example.
-            """
-            print(f"[{task.op_name.upper()}] [TOOL] list_examples", flush=True)
-            names = [f"{p.parent.name}/{p.name}" for p in _example_paths()]
-            return json.dumps(names)
-
-        def get_example(name: str) -> str:
-            """Return the contents of one example transformer file by name.
-
-            Use the "<subdir>/<file>.mlir" form returned by list_examples (e.g.
-            "{DOMAIN}/top.mlir" or "shared/ex_0_827_109.mlir"). For backward
-            compatibility, a bare filename is also resolved against the
-            domain-specific and shared subdirs in that order.
-            """
-            print(f"[{task.op_name.upper()}] [TOOL] get_example: {name!r}", flush=True)
-            ex_dir = examples_dir.resolve()
-            candidate = (examples_dir / name).resolve()
-            if "/" not in name:
-                for d in (domain_examples_dir, shared_examples_dir):
-                    fallback = (d / name).resolve()
-                    if fallback.is_file():
-                        candidate = fallback
-                        break
-            if ex_dir != candidate and ex_dir not in candidate.parents:
-                return "Error: example name must refer to a file under the examples directory"
-            if candidate.suffix != ".mlir":
-                return "Error: example must be a .mlir file"
-            if not candidate.is_file():
-                return f"Error: example {name!r} does not exist. Call list_examples() to see available files."
-            return candidate.read_text(encoding="utf-8")
-
-        def search_examples(query: str, top_k: int = 3) -> str:
-            """Search inside reference implementations by substring 'query' to understand the usage of operators. Returns JSON array of matches with filename and snippet."""
-            print(
-                f"[{task.op_name.upper()}] [TOOL] search_examples: {query!r}", flush=True
-            )
-            if top_k <= 0:
-                return "[]"
-            q = query.strip()
-            if not q:
-                return "[]"
-            matches: list[dict] = []
-            for p in _example_paths():
-                if not p.is_file():
-                    continue
-                text = p.read_text(encoding="utf-8", errors="replace")
-                idx = text.lower().find(q.lower())
+            for ex in self._examples:
+                idx = ex.text.find(q.lower())
                 if idx == -1:
                     continue
                 start = max(0, idx - 200)
-                end = min(len(text), idx + 200)
+                end = min(len(ex.text), idx + 200)
                 matches.append(
                     {
-                        "name": f"{p.parent.name}/{p.name}",
+                        "name": ex.name,
                         "start": start,
                         "end": end,
-                        "snippet": text[start:end],
+                        "snippet": ex.text[start:end],
                     }
                 )
                 if len(matches) >= top_k:
                     break
             return json.dumps(matches)
 
+        @self.base_toolset.tool_plain
         def run_eval_tool(transformer_mlir: str) -> str:
-            """Evaluate the generated transformer MLIR for the current operation (named @<DomainName>_<op>). Pass the raw MLIR code as a string. Uses `--exact-bw` bitwidths from the CLI (default 8).
+            """Evaluate the generated transformer MLIR for the current operation (named
+            @<DomainName>_<op>). Pass the raw MLIR code as a string. Uses `--exact-bw`
+            bitwidths from the CLI (default 8).
 
             First line is always a short summary:
             - Sound %: fraction of inputs where the abstract output is sound
-            - Exact %: fraction where the result matches the optimal transfer (full precision)
+            - Exact %: fraction where the result matches the optimal transfer (full
+              precision)
             - Dist: sound-distance metric for this eval
 
-            If the transformer is not fully sound or not fully exact, following lines may include a short legend and up to a few concrete counterexamples per bitwidth (unsound vs imprecise), labeled with bw=..., so you can see inputs, your abstract output, and the optimal abstract output.
+            If the transformer is not fully sound or not fully exact, following lines may
+            include a short legend and up to a few concrete counterexamples per bitwidth
+            (unsound vs imprecise), labeled with bw=..., so you can see inputs, your
+            abstract output, and the optimal abstract output.
             """
             print(f"[{task.op_name.upper()}] [TOOL] run_eval_tool", flush=True)
             summary, eval_result = eval_transformer(
@@ -282,6 +256,7 @@ class SynthesisAgent:
                 self._soln_iters.append(transformer_mlir)
             return summary
 
+        @self.base_toolset.tool_plain
         def run_verify_tool(transformer_mlir: str) -> str:
             """SMT-verify the candidate transformer at bitwidths 4, 8, 16, 32, 64.
 
@@ -295,7 +270,8 @@ class SynthesisAgent:
             - bw=<n>: UNSOUND, counterexample: ...
             - bw=<n>: TIMEOUT
 
-            Use this AFTER `run_eval_tool` reports 100% sound to confirm soundness symbolically.
+            Use this AFTER `run_eval_tool` reports 100% sound to confirm soundness
+            symbolically.
             """
             print(f"[{task.op_name.upper()}] [TOOL] run_verify_tool", flush=True)
             summary, _ = verify_transformer(
@@ -309,26 +285,144 @@ class SynthesisAgent:
             )
             return summary
 
+        @self.collective_toolset.tool_plain
+        def list_sibling_transformers() -> str:
+            """List transfer functions synthesized for other operators in this domain
+            (from the previous round). Use these as reference implementations to
+            understand domain-specific patterns and idioms that may apply to your
+            operator."""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] list_sibling_transformers", flush=True
+            )
+            names = []
+            for op_name in self._sibling_transformers.op_names():
+                names.append(op_name)
+
+            return json.dumps(names)
+
+        @self.collective_toolset.tool_plain
+        def get_sibling_transformer(name: str) -> str:
+            """Return the MLIR source of a sibling transfer function by operator name.
+            Sibling transformers are synthesized by other agents for different operators
+            in this domain — study them for reusable abstractions and common
+            implementation strategies."""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] get_sibling_transformer: {name!r}",
+                flush=True,
+            )
+
+            for op_name in self._sibling_transformers.op_names():
+                if name == op_name:
+                    solution_text = self._sibling_transformers[op_name].solution_text
+                    return (
+                        solution_text
+                        if solution_text
+                        else f"No valid transformer exists for {name}"
+                    )
+            return (
+                f"Error: example {name!r} does not exist. Call "
+                "list_sibling_transformers() to see available siblings."
+            )
+
+        @self.collective_toolset.tool_plain
+        def search_sibling_transformers(query: str) -> str:
+            """Search sibling transfer functions by substring query to find related
+            implementations. Useful for locating operators that use a specific construct
+            or pattern (e.g., search for an operator name or MLIR op to find examples of
+            its use). Returns JSON array of matches with name and snippet."""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] search_sibling_transformers: {query!r}",
+                flush=True,
+            )
+            top_k = 3
+            if top_k <= 0:
+                return "[]"
+            q = query.strip()
+            if not q:
+                return "[]"
+            matches: list[dict] = []
+            for op_name in self._sibling_transformers.op_names():
+                text = self._sibling_transformers[op_name].solution_text
+                if not text:
+                    continue
+                idx = text.find(q.lower())
+                if idx == -1:
+                    continue
+                start = max(0, idx - 200)
+                end = min(len(text), idx + 200)
+                matches.append(
+                    {
+                        "name": f"{op_name}",
+                        "start": start,
+                        "end": end,
+                        "snippet": text[start:end],
+                    }
+                )
+                if len(matches) >= top_k:
+                    break
+
+            return json.dumps(matches)
+
+        @self.ll_toolset.tool_plain
+        def list_library_functions() -> str:
+            """List shared MLIR helper functions available for use in your transfer
+            function. Returns a JSON dict of function names to docstrings. Call
+            get_library_function(name) to retrieve the full source of any entry."""
+            print(f"[{task.op_name.upper()}] [TOOL] list_library_functions", flush=True)
+            funcs = {
+                func.function_name: func.docstring for func in self._library.functions
+            }
+            return json.dumps(funcs)
+
+        @self.ll_toolset.tool_plain
+        def get_library_function(name: str) -> str:
+            """Return the MLIR source of a shared helper function by name. Use
+            list_library_functions() to see available names. Call these helpers with
+            func.call if they simplify your implementation."""
+            print(
+                f"[{task.op_name.upper()}] [TOOL] get_library_function: {name!r}",
+                flush=True,
+            )
+            for func in self._library.functions:
+                if func.function_name == name:
+                    return func.source
+
+            return (
+                f"Error: function {name!r} does not exist in the library. Call "
+                "list_library_functions() to see available functions."
+            )
+
+        @self.meet_toolset.tool_plain
         def get_existing_solutions() -> str:
-            """Return the MLIR source of all solutions currently in the solution set. Each solution will be combined with your candidate via meet when eval_improve is called. Use this to understand what cases are already covered before writing a new candidate."""
+            """Return the MLIR source of all solutions currently in the solution set.
+            Each solution will be combined with your candidate via meet when eval_improve
+            is called. Use this to understand what cases are already covered before
+            writing a new candidate."""
             print(f"[{task.op_name.upper()}] [TOOL] get_existing_solutions", flush=True)
             if not self.solution_set.solutions:
                 return "No solutions in the solution set yet."
             return "\n\n".join(self.solution_set.solutions)
 
+        @self.meet_toolset.tool_plain
         def run_eval_improve(transformer_mlir: str) -> str:
-            """Evaluate the transformer MLIR combined with all previously accepted solutions via meet. Returns two summary lines so you can compare before and after:
+            """Evaluate the transformer MLIR combined with all previously accepted
+            solutions via meet. Returns two summary lines so you can compare before and
+            after:
 
             Previous: Sound/Exact/Dist of the existing solution set alone
             Updated:  Sound/Exact/Dist after adding your candidate via meet
 
             Each line has the format: Sound %: ..., Exact %: ..., Dist: ...
             - Sound %: fraction of inputs where the abstract output is sound
-            - Exact %: fraction where the result matches the optimal transfer (full precision)
+            - Exact %: fraction where the result matches the optimal transfer (full
+              precision)
             - Dist: sound-distance metric for this eval
             An improvement shows higher Exact % or lower Dist on the Updated line.
 
-            If the combined transformer is not fully sound or not fully precise, following lines may includeshort legend and up to a few concrete counterexamples per bitwidth (unsound vs imprecise labeled with bw=..., so you can see inputs, your abstract output, and the optimal abstract output.
+            If the combined transformer is not fully sound or not fully precise,
+            following lines may include a short legend and up to a few concrete
+            counterexamples per bitwidth (unsound vs imprecise labeled with bw=..., so
+            you can see inputs, your abstract output, and the optimal abstract output.
             """
 
             print(f"[{task.op_name.upper()}] [TOOL] run_eval_improve:", flush=True)
@@ -367,53 +461,86 @@ class SynthesisAgent:
                 domain,
                 self._domain_fragment,
             ),
-            tools=[
-                get_task_bundle,
-                get_program_templates,
-                get_dialect_spec,
-                list_examples,
-                get_example,
-                search_examples,
-                list_library_functions,
-                get_library_function,
-                run_verify_tool,
-                *(
-                    [get_existing_solutions, run_eval_improve]
-                    if args.meet
-                    else [run_eval_tool]
-                ),
-            ],
             model=args.synth_model,
         )
 
-    async def run(self, round_num: int) -> tuple[object, list[str]]:
-        """Run one synthesis round. Returns (final_output, run_result, inp, evalled_transformers)."""
+    async def run(self, round_num: int, num_rounds: int) -> tuple[object, list[str]]:
+        """Run one synthesis round. Returns (final_output, run_result, inp,
+        evalled_transformers)."""
         self._soln_iters = []
         self._current_round = round_num
         self._eval_call_idx = 0
+        toolsets = [self.base_toolset]
+        if self._args.meet:
+            toolsets += [self.meet_toolset]
         if round_num <= 0:
             user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
+        elif self._args.collective_learn:
+            toolsets += [self.collective_toolset]
+            if round_num == 1:
+                user_content = (
+                    "The sibling transformers from round 0 are now available. Use "
+                    "list_sibling_transformers(), get_sibling_transformer(name), and "
+                    "search_sibling_transformers(query) to study how other operators in "
+                    "this domain are implemented, identify common patterns, and adapt "
+                    "any useful strategies to your operator. Then revise your current "
+                    "solution."
+                )
+            elif round_num == num_rounds and not self._args.no_ll:
+                toolsets += [self.ll_toolset]
+                user_content = (
+                    "You have been provided the list_library_functions() and "
+                    "get_library_function(name) tools. Use them to search and retrieve "
+                    "helper functions, and revise your solution to use them where "
+                    "applicable."
+                )
+            else:
+                user_content = (
+                    f"The sibling transformers have been updated for round {round_num}. "
+                    "Call list_sibling_transformers()/get_sibling_transformer(name)/"
+                    "search_sibling_transformers(query) to search and retrieve relevant "
+                    "sibling transformers, and revise your solution to adapt patterns to "
+                    "improve precision."
+                )
+        elif not self._args.no_ll:
+            toolsets += [self.ll_toolset]
+            if round_num == 1:
+                user_content = (
+                    "You have been provided the list_library_functions() and "
+                    "get_library_function(name) tools. Use them to search and retrieve "
+                    "helper functions, and revise your solution to use them where "
+                    "applicable."
+                )
+            else:
+                user_content = (
+                    f"The library has been updated for round {round_num}. Call "
+                    "list_library_functions() and get_library_function() to search and "
+                    "retrieve the new helper functions, then revise your solution to "
+                    "reuse them where applicable."
+                )
         else:
-            user_content = (
-                f"The library has been updated for round {round_num}. "
-                "Call list_library_functions()/search_library_functions()/"
-                "get_library_function() to search and retrieve the new helper "
-                "functions, then revise your solution to reuse them where "
-                "applicable."
-            )
+            user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
+
         soft_limit = self._args.max_turns - 2
-        user_content += f"\nYou have at most {soft_limit} iterations to complete this task. If you are about to exceed this limit, stop and return the MLIR solution you have generated so far."
+        user_content += (
+            f"\nYou have at most {soft_limit} iterations to complete this task. If you "
+            "are about to exceed this limit, stop and return the MLIR solution you have "
+            "generated so far."
+        )
         try:
+            available_tools = []
+            for t in toolsets:
+                available_tools += list(t.tools.keys())
+            print(
+                f"[DEBUG] [{self._task.op_name.upper()}] Tools available to agent: "
+                f"{', '.join(available_tools)}"
+            )
+
             result = await self._agent.run(
                 user_content,
                 usage_limits=UsageLimits(request_limit=self._args.max_turns),
+                toolsets=toolsets,
             )
-        except UsageLimitExceeded as e:
-            print(
-                f"[{self._task.op_name.upper()}] Request limit hit ({e}); "
-                f"returning {len(self._soln_iters)} solution(s) collected so far."
-            )
-            result = None
         except ModelHTTPError as e:
             if not _is_invalid_prompt_error(e):
                 raise
@@ -423,12 +550,25 @@ class SynthesisAgent:
                 f"{len(self._soln_iters)} solution(s) collected so far."
             )
             result = None
+        except UsageLimitExceeded as e:
+            print(
+                f"[{self._task.op_name.upper()}] Request limit hit ({e}); "
+                f"returning {len(self._soln_iters)} solution(s) collected so far."
+            )
+            result = None
+        except UnexpectedModelBehavior as e:
+            print(
+                f"[{self._task.op_name.upper()}] Unexpected model behavior ({e}); "
+                f"returning {len(self._soln_iters)} solution(s) collected so far."
+            )
+            result = None
         return result, list(self._soln_iters)
 
 
 async def run_single_synthesis_task(
     synth_agent: SynthesisAgent,
     round_num: int,
+    num_rounds: int,
     args,
 ) -> SynthesisResult:
     """Run one synthesis task with the persistent agent."""
@@ -446,7 +586,7 @@ async def run_single_synthesis_task(
     else:
         print(f"{tag} Using model: {args.synth_model}")
         t0 = time.monotonic()
-        run_result, soln_iters = await synth_agent.run(round_num)
+        run_result, soln_iters = await synth_agent.run(round_num, num_rounds)
         synthesis_time = time.monotonic() - t0
 
     if not args.mock_synth and run_result is not None:
@@ -480,7 +620,8 @@ async def run_single_synthesis_task(
     eval_time = time.monotonic() - eval_t0
     print(f"{tag} Eval result: {eval_summary}")
     save_file(
-        f"synthesis_time: {synthesis_time:.2f}s\neval_time: {eval_time:.2f}s\n\n{eval_summary}",
+        f"synthesis_time: {synthesis_time:.2f}s\n"
+        f"eval_time: {eval_time:.2f}s\n\n{eval_summary}",
         op_output_dir,
         f"r{round_num}_{synth_agent._task.op_name}_eval.txt",
     )
@@ -506,6 +647,7 @@ async def run_synthesis_tasks(
     synth_agents: dict[str, SynthesisAgent],
     tasks: list[SynthesisTask],
     round_num: int,
+    num_rounds: int,
     args,
 ) -> list[SynthesisResult]:
     """Run synthesis tasks either in parallel or sequentially based on args.parallel."""
@@ -513,7 +655,9 @@ async def run_synthesis_tasks(
         return list(
             await asyncio.gather(
                 *[
-                    run_single_synthesis_task(synth_agents[t.op_name], round_num, args)
+                    run_single_synthesis_task(
+                        synth_agents[t.op_name], round_num, num_rounds, args
+                    )
                     for t in tasks
                 ]
             )
@@ -521,6 +665,8 @@ async def run_synthesis_tasks(
     results = []
     for task in tasks:
         results.append(
-            await run_single_synthesis_task(synth_agents[task.op_name], round_num, args)
+            await run_single_synthesis_task(
+                synth_agents[task.op_name], round_num, num_rounds, args
+            )
         )
     return results

@@ -45,11 +45,13 @@ def _run_agent_compress(
         return target.solution_text
 
     def get_dialect_spec() -> str:
-        """Return the transfer dialect specification (types, allowed operators, and semantics)."""
+        """Return the transfer dialect specification (types, allowed operators, and
+        semantics)."""
         return spec_path.read_text(encoding="utf-8")
 
     def list_library_functions() -> str:
-        """List available library functions as JSON dictionary of func names and docstrings"""
+        """List available library functions as JSON dictionary of func names and
+        docstrings"""
         funcs = {func.function_name: func.docstring for func in library.functions}
         return json.dumps(funcs)
 
@@ -62,7 +64,8 @@ def _run_agent_compress(
         raise ValueError("name must refer to a function in the library")
 
     def search_library_functions(query: str, top_k: int = 3) -> str:
-        """Search library functions by substring. Returns JSON array of matches with function name and docstring."""
+        """Search library functions by substring. Returns JSON array of matches with
+        function name and docstring."""
         if top_k <= 0:
             return "[]"
         q = query.strip()
@@ -84,10 +87,12 @@ def _run_agent_compress(
         return json.dumps(matches)
 
     def verify_correctness(transformer_mlir: str) -> str:
-        """Confirm that the compressed transformer has the same eval results as uncompressed transformer"""
+        """Confirm that the compressed transformer has the same eval results as
+        uncompressed transformer"""
         pattern = r"Sound %:\s*(?P<sound>[\d.]+),\s*Exact %:\s*(?P<exact>[\d.]+)"
 
-        # Xuanyu: target.eval_summary are guaranteed to exist, check text equivalence should be enough
+        # Xuanyu: target.eval_summary are guaranteed to exist, check text equivalence
+        # should be enough
         assert target.eval_summary is not None
         match = re.search(pattern, target.eval_summary)
         if match is None:

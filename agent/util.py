@@ -95,6 +95,33 @@ class LibraryState(BaseModel):
         return f"builtin.module {{\n{indented}\n}}"
 
 
+@dataclass
+class Example:
+    name: str
+    text: str
+
+
+@dataclass
+class ExampleContainer:
+    examples: list[Example]
+
+    def add(self, new_ex: Example) -> None:
+        self.examples = [e for e in self.examples if e.name != new_ex.name] + [new_ex]
+
+    def names(self) -> list[str]:
+        return [ex.name for ex in self.examples]
+
+    def __getitem__(self, name: str) -> Example | None:
+        for ex in self.examples:
+            if ex.name == name:
+                return ex
+        return None
+
+    def __iter__(self):
+        for ex in self.examples:
+            yield ex
+
+
 def validate_library_functions(
     funcs: list[LibraryFunction],
 ) -> list[LibraryFunction]:
@@ -129,6 +156,19 @@ class CollectiveLibrary:
                 )
         return LibraryState(functions=funcs)
 
+    def exclude(self, mask: list[str]) -> "CollectiveLibrary":
+        masked_results = {}
+        for op_name, result in self.results.items():
+            if op_name not in mask and result.solution_text:
+                masked_results[op_name] = result
+        return CollectiveLibrary(results=masked_results)
+
+    def op_names(self) -> list[str]:
+        return list(self.results.keys())
+
+    def __getitem__(self, op_name: str) -> SynthesisResult:
+        return self.results[op_name]
+
     def update(self, results: list[SynthesisResult]) -> None:
         """add new results and update ones with greater exactness"""
         for result in results:
@@ -136,6 +176,10 @@ class CollectiveLibrary:
                 op_name = result.task.op_name
                 new_exact = result.eval_result.get_exact_prop()
                 if op_name not in self.results:
+                    print(
+                        f"[DEBUG] {op_name.upper()} added to CollectiveLibrary "
+                        f"(exactness: {new_exact:.2%})"
+                    )
                     self.results[op_name] = result
                 else:
                     existing_eval = self.results[op_name].eval_result
@@ -143,6 +187,11 @@ class CollectiveLibrary:
                         existing_eval is not None
                         and new_exact > existing_eval.get_exact_prop()
                     ):
+                        print(
+                            f"[DEBUG] {op_name.upper()} updated in CollectiveLibrary "
+                            f"(exactness: {existing_eval.get_exact_prop():.2%} -> "
+                            f"{new_exact:.2%})"
+                        )
                         self.results[op_name] = result
 
 
@@ -228,10 +277,12 @@ def load_initial_library(
     """
 
     if library_dir is None:
+        print("[DEBUG] Library functions loaded: None")
         return LibraryState(functions=[])
 
     domain_dir = library_dir / domain.name
     if not domain_dir.is_dir():
+        print("[DEBUG] Library functions loaded: None")
         return LibraryState(functions=[])
 
     functions = []
@@ -242,7 +293,41 @@ def load_initial_library(
         if func is not None:
             functions.append(func)
 
+    libraries_debug = [f.function_name for f in functions]
+    print(f"[DEBUG] Library functions loaded: {', '.join(libraries_debug)}")
+
     return LibraryState(functions=functions)
+
+
+def load_examples(examples_dir: Path | None, domains: list[str]) -> ExampleContainer:
+    if examples_dir is None:
+        print("[DEBUG] Examples loaded: None")
+        return ExampleContainer(examples=[])
+
+    if not examples_dir.is_dir():
+        raise Exception("--examples-dir is not a directory")
+
+    examples: list[Example] = []
+
+    # Loop through and filter for directories only
+    for domain in examples_dir.iterdir():
+        if domain.is_dir() and domain.name in domains:
+            domain_dir = examples_dir / domain
+            paths = sorted(domain_dir.glob("*.mlir"))
+            for i, path in enumerate(paths):
+                text = path.read_text()
+                examples.append(
+                    Example(
+                        # name.mlir probs and no domain
+                        name=path.name,
+                        text=text,
+                    )
+                )
+
+    examples_debug = [ex.name for ex in examples]
+    print(f"[DEBUG] Examples loaded: {', '.join(examples_debug)}")
+
+    return ExampleContainer(examples=examples)
 
 
 def clean_llm_output(output: str) -> str:
@@ -298,7 +383,8 @@ def dump_library(lib: LibraryState, out_dir: Path) -> Path:
 
 
 def _extract_module_body(mlir: str) -> str:
-    """Extract content inside the outermost builtin.module { } block, dedented by 2 spaces."""
+    """Extract content inside the outermost builtin.module { } block, dedented by 2
+    spaces."""
     if "builtin.module" not in mlir:
         return mlir
     start = mlir.index("{") + 1
@@ -330,7 +416,8 @@ def merge_library_text(mod1: str, mod2: str) -> str:
 def _format_eval_examples_for_agent(
     eval_result: EvalResult, domain: AbstractDomain
 ) -> str:
-    """Optional multi-line suffix: legend plus unsound/imprecise CaseExample lines per bitwidth."""
+    """Optional multi-line suffix: legend plus unsound/imprecise CaseExample lines per
+    bitwidth."""
     if not any(
         res.unsound_examples or res.imprecise_examples for res in eval_result.per_bit_res
     ):
@@ -340,13 +427,16 @@ def _format_eval_examples_for_agent(
         "",
         "Counterexamples:",
         "How to read each example line:",
-        "  • The `( ... )` before `->` lists abstract inputs in MLIR argument order: first = %0, then %1, and so on.",
-        "  • After `->`: your abstract output in this eval; `best` is the optimal abstract output for that input.",
+        "  • The `( ... )` before `->` lists abstract inputs in MLIR argument order: "
+        "first = %0, then %1, and so on.",
+        "  • After `->`: your abstract output in this eval; `best` is the optimal "
+        "abstract output for that input.",
     ]
     if domain == AbstractDomain.KnownBits:
         lines.extend(
             [
-                "  • KnownBits: each input/output is one string of length = bw above; bits are MSB→LSB (left to right). "
+                "  • KnownBits: each input/output is one string of length = bw above; "
+                "bits are MSB→LSB (left to right). "
                 "`0` and `1` are known; `?` is unknown.",
             ]
         )
@@ -371,10 +461,10 @@ def _format_eval_examples_for_agent(
     lines.extend(
         [
             "",
-            "Unsound: the abstract output does not soundly cover the true concrete result; "
-            "`best` is the optimal abstract output for that input.",
-            "Imprecise: still sound but less precise than optimal; `dist` is precision loss vs "
-            "optimal (0 = exact).",
+            "Unsound: the abstract output does not soundly cover the true concrete "
+            "result; `best` is the optimal abstract output for that input.",
+            "Imprecise: still sound but less precise than optimal; `dist` is precision "
+            "loss vs optimal (0 = exact).",
             "",
         ]
     )
