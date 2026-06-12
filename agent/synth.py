@@ -5,8 +5,12 @@ import json
 from pathlib import Path
 import time
 
-from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai import Agent, FunctionToolset
+from pydantic_ai.exceptions import (
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
@@ -544,6 +548,8 @@ class SynthesisAgent:
                 f"[{self._task.op_name.upper()}] Prompt flagged by provider "
                 f"moderation (invalid_prompt); skipping this op and returning "
                 f"{len(self._soln_iters)} solution(s) collected so far."
+            )
+            result = None
         except UsageLimitExceeded as e:
             print(
                 f"[{self._task.op_name.upper()}] Request limit hit ({e}); "
