@@ -81,7 +81,10 @@ def _run_agent_learn(
             if func.function_name == name:
                 return func.source
 
-        raise ValueError("name must refer to a function in the library")
+        return (
+            f"Error: function {name!r} does not exist in the library. Call "
+            "list_library_functions() to see available functions."
+        )
 
     def search_library_functions(query: str) -> str:
         """Search library functions by substring. Returns JSON array of matches with
