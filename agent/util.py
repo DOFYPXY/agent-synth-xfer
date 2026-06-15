@@ -149,7 +149,7 @@ def validate_library_functions(
 class CollectiveLibrary:
     """Previously generated transformers collected into a library"""
 
-    results: dict[str, SynthesisResult]
+    results: dict[str, SynthesisResult]  # op name : result
 
     def to_library_state(self, mask: list[str] = []) -> LibraryState:
         funcs: list[LibraryFunction] = []
@@ -173,9 +173,6 @@ class CollectiveLibrary:
 
     def op_names(self) -> list[str]:
         return list(self.results.keys())
-
-    def __getitem__(self, op_name: str) -> SynthesisResult:
-        return self.results[op_name]
 
     def update(self, results: list[SynthesisResult]) -> None:
         """add new results and update ones with greater exactness"""
@@ -201,6 +198,13 @@ class CollectiveLibrary:
                             f"{new_exact:.2%})"
                         )
                         self.results[op_name] = result
+
+    def __getitem__(self, op_name: str) -> SynthesisResult:
+        return self.results[op_name]
+
+    def __iter__(self):
+        for name, result in self.results.items():
+            yield (name, result)
 
 
 @dataclass
