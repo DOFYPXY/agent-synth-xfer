@@ -33,7 +33,6 @@ from .util import (
 
 
 def _run_agent_learn(
-    prompt: str,
     api_key: str,
     previous_library: LibraryState,
     synthesis_results: list[SynthesisResult],
@@ -132,21 +131,55 @@ def _run_agent_learn(
             "see available examples."
         )
 
+    toolset = [
+        get_corpus_functions,
+        get_dialect_spec,
+        list_mlir_examples,
+        get_mlir_example,
+    ]
+    if previous_library.is_empty:
+        prompt = (
+            "Extract reusable helper functions from the {DOMAIN} transfer functions in "
+            "the corpus.\n"
+            "- Call `get_corpus_functions()`, then check the existing library with "
+            "`list_library_functions()` to avoid duplicates, and review the domain "
+            "examples with `list_mlir_examples()/get_mlir_example(name)` to avoid "
+            "proposing functions that merely replicate patterns already shown in an "
+            "example.\n"
+            "- You must return at least 3 new functions. If your first pass yields "
+            "fewer, look harder for recurring sub-computations or semantically coherent "
+            "patterns across the corpus.\n"
+            "- Return only new functions as a JSON `functions` array — no surrounding "
+            "explanation."
+        )
+    else:
+        toolset += [
+            list_library_functions,
+            get_library_function,
+            search_library_functions,
+        ]
+        prompt = (
+            "Extract reusable helper functions from the {DOMAIN} transfer functions in "
+            "the corpus.\n"
+            "- Call `get_corpus_functions()`, then check the existing library with "
+            "`list_library_functions()` to avoid duplicates, and review the domain "
+            "examples with `list_mlir_examples()/get_mlir_example(name)` to avoid "
+            "proposing functions that merely replicate patterns already shown in an "
+            "example.\n"
+            "- You must return at least 3 new functions. If your first pass yields "
+            "fewer, look harder for recurring sub-computations or semantically coherent "
+            "patterns across the corpus.\n"
+            "- Return only new functions as a JSON `functions` array — no surrounding "
+            "explanation."
+        )
+
     instructions_text = fill_template(
         instructions_path.read_text(encoding="utf-8").strip(), domain, fragment
     )
     agent = Agent(
         name="LibraryFunctionLearner",
         instructions=instructions_text,
-        tools=[
-            get_corpus_functions,
-            get_dialect_spec,
-            list_library_functions,
-            get_library_function,
-            search_library_functions,
-            list_mlir_examples,
-            get_mlir_example,
-        ],
+        tools=toolset,
         model=model,
         output_type=LibraryState,
     )
