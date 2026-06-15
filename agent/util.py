@@ -97,6 +97,11 @@ class LibraryState(BaseModel):
         )
         return f"builtin.module {{\n{indented}\n}}"
 
+    @property
+    def is_empty(self) -> bool:
+        """Returns True if there are no functions in the LibraryState"""
+        return not self.functions
+
 
 @dataclass
 class Example:
