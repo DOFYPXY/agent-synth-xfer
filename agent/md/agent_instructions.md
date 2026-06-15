@@ -29,6 +29,8 @@ If list_sibling_transformers(), get_sibling_transformer(name), and search_siblin
 - Search for how other operators handle similar cases (e.g., sign extension, overflow, bit manipulation).
 - Adapt useful strategies to your operator's semantics — do not copy blindly.
 
+**Sibling transformers are callable.** Every sibling is in scope as a helper function during run_eval_tool, so you can invoke one directly with `func.call` instead of re-deriving or inlining its logic. Call it by the symbol in its `func.func` signature — fetch the sibling with get_sibling_transformer(name) and use the `@{DOMAIN_NAME}_<op>` name it defines (e.g. `func.call @{DOMAIN_NAME}_<op>(...)`). Prefer calling a sibling that already computes a sub-result you need (for example, building a related op's transfer and combining it) over copying its body into yours; a short transformer that delegates to siblings is preferred over a long inlined one. Do not redefine a sibling's `func.func` in your own output — only `func.call` it.
+
 ### Library Functions (when available)
 If list_library_functions() and get_library_function(name) are available, they expose shared MLIR helper functions extracted from prior solutions. Check for library functions before implementing common sub-operations from scratch.
 

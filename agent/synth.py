@@ -98,7 +98,9 @@ class SynthesisAgent:
         self.ll_toolset = FunctionToolset()
         self.meet_toolset = FunctionToolset()
         self._agent = self._build_agent(args, api_key)
-        self.solution_set = AgentSolutionSet(current_lib, self._domain)
+        self.solution_set = AgentSolutionSet(
+            current_lib, self._sibling_transformers, self._domain
+        )
 
     def update_library(self, new_lib: LibraryState) -> None:
         """Update the library used by this agent's tools."""
@@ -117,6 +119,7 @@ class SynthesisAgent:
             flush=True,
         )
         self._sibling_transformers = new_siblings
+        self.solution_set.collective_library = new_siblings
 
     def _build_agent(self, args, api_key: str) -> Agent:
         del api_key  # Reserved for future model/provider auth parity.
@@ -243,10 +246,15 @@ class SynthesisAgent:
             abstract output, and the optimal abstract output.
             """
             print(f"[{task.op_name.upper()}] [TOOL] run_eval_tool", flush=True)
+            full_library = [func.source for func in self._library.functions] + [
+                result.solution_text
+                for _, result in self._sibling_transformers
+                if result.solution_text
+            ]
             summary, eval_result = eval_transformer(
                 [transformer_mlir],
                 self._eval_args,
-                lib=[func.source for func in self._library.functions],
+                lib=full_library,
             )
             print(
                 f"[{task.op_name.upper()}] [TOOL] run_eval_tool result:\n{summary}",
@@ -274,10 +282,15 @@ class SynthesisAgent:
             symbolically.
             """
             print(f"[{task.op_name.upper()}] [TOOL] run_verify_tool", flush=True)
+            full_library = [func.source for func in self._library.functions] + [
+                result.solution_text
+                for _, result in self._sibling_transformers
+                if result.solution_text
+            ]
             summary, _ = verify_transformer(
                 transformer_mlir,
                 self._eval_args,
-                lib=[func.source for func in self._library.functions],
+                lib=full_library,
             )
             print(
                 f"[{task.op_name.upper()}] [TOOL] run_verify_tool result:\n{summary}",
@@ -290,22 +303,43 @@ class SynthesisAgent:
             """List transfer functions synthesized for other operators in this domain
             (from the previous round). Use these as reference implementations to
             understand domain-specific patterns and idioms that may apply to your
-            operator."""
+            operator. Each sibling is also callable: it is in scope as a helper during
+            run_eval_tool, so you may invoke it with `func.call` instead of inlining its
+            logic (call it by the @-symbol in its func.func signature).
+
+            Returns a JSON array of {name, exact_pct}. All siblings are sound; exact_pct
+            (0-100, higher is better) reports how precise each one is, so prefer studying
+            and calling high-precision siblings.
+            """
             print(
                 f"[{task.op_name.upper()}] [TOOL] list_sibling_transformers", flush=True
             )
-            names = []
+            entries = []
             for op_name in self._sibling_transformers.op_names():
-                names.append(op_name)
+                entry = {}
+                er = self._sibling_transformers[op_name].eval_result
+                if er is None:
+                    entry["exact_pct"] = None
+                else:
+                    entry["exact_pct"] = round(er.get_exact_prop() * 100, 2)
+                entry["name"] = op_name
+                entries.append(entry)
 
-            return json.dumps(names)
+            return json.dumps(entries)
 
         @self.collective_toolset.tool_plain
         def get_sibling_transformer(name: str) -> str:
             """Return the MLIR source of a sibling transfer function by operator name.
             Sibling transformers are synthesized by other agents for different operators
             in this domain — study them for reusable abstractions and common
-            implementation strategies."""
+            implementation strategies. The returned source is also callable: invoke it
+            from your transformer with `func.call @<symbol>(...)`, using the
+            `@<DomainName>_<op>` symbol shown in its func.func signature, rather than
+            copying its body. Do not redefine the sibling's func.func in your output.
+
+            The source is prefixed with a comment reporting the sibling's precision
+            (Exact %); all siblings are sound. A high-precision sibling is a safer thing
+            to call or adapt than a low-precision one."""
             print(
                 f"[{task.op_name.upper()}] [TOOL] get_sibling_transformer: {name!r}",
                 flush=True,
@@ -313,12 +347,22 @@ class SynthesisAgent:
 
             for op_name in self._sibling_transformers.op_names():
                 if name == op_name:
-                    solution_text = self._sibling_transformers[op_name].solution_text
-                    return (
-                        solution_text
-                        if solution_text
-                        else f"No valid transformer exists for {name}"
-                    )
+                    result = self._sibling_transformers[op_name]
+                    solution_text = result.solution_text
+                    if not solution_text:
+                        return f"No valid transformer exists for {name}"
+                    q = {}
+                    if result.eval_result:
+                        q["exact_pct"] = round(
+                            result.eval_result.get_exact_prop() * 100, 2
+                        )
+                    else:
+                        q["exact_pct"] = None
+                    if q["exact_pct"] is None:
+                        header = f"// sibling {op_name}: sound (precision unknown)\n"
+                    else:
+                        header = f"// sibling {op_name}: sound, Exact {q['exact_pct']}%\n"
+                    return header + solution_text
             return (
                 f"Error: example {name!r} does not exist. Call "
                 "list_sibling_transformers() to see available siblings."
@@ -329,7 +373,10 @@ class SynthesisAgent:
             """Search sibling transfer functions by substring query to find related
             implementations. Useful for locating operators that use a specific construct
             or pattern (e.g., search for an operator name or MLIR op to find examples of
-            its use). Returns JSON array of matches with name and snippet."""
+            its use). Returns JSON array of matches with name, snippet, and the sibling's
+            precision (exact_pct). Matching siblings are callable: rather than copy a
+            match, you can `func.call` the sibling it came from (by the @-symbol in its
+            func.func signature), and you can prefer higher-precision matches."""
             print(
                 f"[{task.op_name.upper()}] [TOOL] search_sibling_transformers: {query!r}",
                 flush=True,
@@ -342,7 +389,8 @@ class SynthesisAgent:
                 return "[]"
             matches: list[dict] = []
             for op_name in self._sibling_transformers.op_names():
-                text = self._sibling_transformers[op_name].solution_text
+                result = self._sibling_transformers[op_name]
+                text = result.solution_text
                 if not text:
                     continue
                 idx = text.find(q.lower())
@@ -350,12 +398,17 @@ class SynthesisAgent:
                     continue
                 start = max(0, idx - 200)
                 end = min(len(text), idx + 200)
+                if result.eval_result:
+                    exact_pct = round(result.eval_result.get_exact_prop() * 100, 2)
+                else:
+                    exact_pct = None
                 matches.append(
                     {
                         "name": f"{op_name}",
                         "start": start,
                         "end": end,
                         "snippet": text[start:end],
+                        "exact_pct": exact_pct,
                     }
                 )
                 if len(matches) >= top_k:
@@ -483,8 +536,10 @@ class SynthesisAgent:
                     "list_sibling_transformers(), get_sibling_transformer(name), and "
                     "search_sibling_transformers(query) to study how other operators in "
                     "this domain are implemented, identify common patterns, and adapt "
-                    "any useful strategies to your operator. Then revise your current "
-                    "solution."
+                    "any useful strategies to your operator. Siblings are callable: you "
+                    "can `func.call` a sibling (by the @-symbol in its func.func "
+                    "signature) directly from your transformer instead of inlining its "
+                    "logic. Then revise your current solution."
                 )
             elif round_num == num_rounds and not self._args.no_ll:
                 toolsets += [self.ll_toolset]
@@ -500,7 +555,9 @@ class SynthesisAgent:
                     "Call list_sibling_transformers()/get_sibling_transformer(name)/"
                     "search_sibling_transformers(query) to search and retrieve relevant "
                     "sibling transformers, and revise your solution to adapt patterns to "
-                    "improve precision."
+                    "improve precision. Siblings are callable: prefer `func.call`ing a "
+                    "sibling (by the @-symbol in its func.func signature) over inlining "
+                    "its logic."
                 )
         elif not self._args.no_ll:
             toolsets += [self.ll_toolset]
@@ -612,10 +669,15 @@ async def run_single_synthesis_task(
             no_previous=True,
         )
     else:
+        full_library = [func.source for func in synth_agent._library.functions] + [
+            result.solution_text
+            for _, result in synth_agent._sibling_transformers
+            if result.solution_text
+        ]
         eval_summary, eval_result = eval_transformer(
             [soln_iters[-1]],
             synth_agent._eval_args,
-            lib=[func.source for func in synth_agent._library.functions],
+            lib=full_library,
         )
     eval_time = time.monotonic() - eval_t0
     print(f"{tag} Eval result: {eval_summary}")
