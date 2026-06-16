@@ -102,6 +102,11 @@ class LibraryState(BaseModel):
         """Returns True if there are no functions in the LibraryState"""
         return not self.functions
 
+    @property
+    def func_names(self) -> list[str]:
+        """Returns the names of all the library functions"""
+        return [func.function_name for func in self.functions]
+
 
 @dataclass
 class Example:
@@ -171,9 +176,6 @@ class CollectiveLibrary:
                 masked_results[op_name] = result
         return CollectiveLibrary(results=masked_results)
 
-    def op_names(self) -> list[str]:
-        return list(self.results.keys())
-
     def update(self, results: list[SynthesisResult]) -> None:
         """add new results and update ones with greater exactness"""
         for result in results:
@@ -198,6 +200,10 @@ class CollectiveLibrary:
                             f"{new_exact:.2%})"
                         )
                         self.results[op_name] = result
+
+    @property
+    def op_names(self) -> list[str]:
+        return list(self.results.keys())
 
     def __getitem__(self, op_name: str) -> SynthesisResult:
         return self.results[op_name]

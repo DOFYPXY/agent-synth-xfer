@@ -312,7 +312,7 @@ class SynthesisAgent:
                 f"[{task.op_name.upper()}] [TOOL] list_sibling_transformers", flush=True
             )
             entries = []
-            for op_name in self._sibling_transformers.op_names():
+            for op_name in self._sibling_transformers.op_names:
                 entry = {}
                 er = self._sibling_transformers[op_name].eval_result
                 if er is None:
@@ -342,7 +342,7 @@ class SynthesisAgent:
                 flush=True,
             )
 
-            for op_name in self._sibling_transformers.op_names():
+            for op_name in self._sibling_transformers.op_names:
                 if name == op_name:
                     result = self._sibling_transformers[op_name]
                     solution_text = result.solution_text
@@ -385,7 +385,7 @@ class SynthesisAgent:
             if not q:
                 return "[]"
             matches: list[dict] = []
-            for op_name in self._sibling_transformers.op_names():
+            for op_name in self._sibling_transformers.op_names:
                 result = self._sibling_transformers[op_name]
                 text = result.solution_text
                 if not text:
