@@ -21,6 +21,14 @@ Use tools to fetch all materials; do not assume they are in this message:
 
 Make liberal use of run_eval_tool — eval early and eval often. Do not wait until you think your solution is complete; use it to check intermediate candidates as well.
 
+### Reading eval counterexamples
+When run_eval_tool reports a candidate that is not fully sound or not fully exact, it appends counterexamples grouped by bitwidth (`bw=...`). Read each example line as:
+- The `( ... )` before `->` lists the abstract inputs in MLIR argument order (first = %0, then %1, and so on).
+- After `->`: your abstract output for this eval, followed by `best` = the optimal abstract output for that input.
+- Unsound: your output does not soundly cover the true concrete result — fix soundness first.
+- Imprecise: your output is sound but coarser than optimal; `dist` is the precision loss vs optimal (0 = exact).
+The encoding of each abstract value (e.g. KnownBits bit-strings, or `[lo, hi]` ranges) is noted inline with the counterexamples and described under "Domain" above.
+
 In addition to the core tools above, the following may be available in later rounds:
 
 ### Sibling Transformers (when available)
