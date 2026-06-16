@@ -45,7 +45,6 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         ("--meet-instructions", args.meet_instructions),
         ("--library-instructions", args.library_instructions),
         ("--autodoc-instructions", args.autodoc_instructions),
-        ("--library-prompt", args.library_prompt),
         ("--spec", args.spec),
         ("--template", args.template),
     ]:
@@ -261,12 +260,6 @@ def parse_args() -> argparse.Namespace:
             "Path to autodoc agent instructions file (default: "
             "agent/md/autodoc_instructions.md)"
         ),
-    )
-    parser.add_argument(
-        "--library-prompt",
-        type=Path,
-        default=Path(__file__).parent / "md" / "library_prompt.md",
-        help="Path to library learning prompt (default: agent/md/library_prompt.md)",
     )
     parser.add_argument(
         "--compress-prompt",

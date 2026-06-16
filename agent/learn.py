@@ -378,7 +378,6 @@ def run_library_learn_task(
 
     print(f"\nLearning library version {version}")
 
-    prompt = args.library_prompt.read_text()
     domain: AbstractDomain = args.domain_enum
     fragment = load_domain_fragment(args.domains_dir, domain)
 
@@ -386,7 +385,6 @@ def run_library_learn_task(
     print(f"Using model: {args.library_model}")
 
     llm_output, run_result = _run_agent_learn(
-        prompt=prompt,
         api_key=api_key,
         previous_library=previous_library,
         synthesis_results=synthesis_results,
@@ -458,15 +456,6 @@ def main():
         ),
     )
     parser.add_argument(
-        "--library-prompt",
-        type=Path,
-        default=Path(__file__).parent / "md" / "library_prompt.md",
-        help=(
-            "Path to library learning prompt template (default: "
-            "agent/md/library_prompt.md)"
-        ),
-    )
-    parser.add_argument(
         "--spec",
         type=Path,
         default=Path(__file__).parent / "md" / "spec.md",
@@ -518,7 +507,6 @@ def main():
     for name, path in [
         ("--library-instructions", args.library_instructions),
         ("--autodoc-instructions", args.autodoc_instructions),
-        ("--library-prompt", args.library_prompt),
         ("--spec", args.spec),
     ]:
         if not path.exists():
