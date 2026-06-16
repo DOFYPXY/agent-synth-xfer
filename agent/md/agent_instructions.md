@@ -39,6 +39,8 @@ If list_sibling_transformers(), get_sibling_transformer(name), and search_siblin
 
 **Sibling transformers are callable.** Every sibling is in scope as a helper function during run_eval_tool, so you can invoke one directly with `func.call` instead of re-deriving or inlining its logic. Call it by the symbol in its `func.func` signature — fetch the sibling with get_sibling_transformer(name) and use the `@{DOMAIN_NAME}_<op>` name it defines (e.g. `func.call @{DOMAIN_NAME}_<op>(...)`). Prefer calling a sibling that already computes a sub-result you need (for example, building a related op's transfer and combining it) over copying its body into yours; a short transformer that delegates to siblings is preferred over a long inlined one. Do not redefine a sibling's `func.func` in your own output — only `func.call` it.
 
+**Check reusability.** If compute_reusability(mlir) is available, call it to score how structurally similar your candidate is to the sibling transformers (0–100%, higher = more shared structure), with a per-sibling breakdown. High overlap means common logic can be factored into shared library functions, which is a goal of this synthesis, so prefer building your result from the same idioms the family uses (study or `func.call` the most-similar sibling it reports). This is an advisory signal only: aim for a transformer that is both precise and structurally shared, but never sacrifice Sound % or Exact % to raise it.
+
 ### Library Functions (when available)
 If list_library_functions() and get_library_function(name) are available, they expose shared MLIR helper functions extracted from prior solutions. Check for library functions before implementing common sub-operations from scratch.
 

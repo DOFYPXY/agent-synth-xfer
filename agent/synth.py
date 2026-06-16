@@ -14,6 +14,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
+from agent.stitch.overlap import overlap_by_sibling
 from synth_xfer._util.domain import AbstractDomain
 
 from .prompts import DomainFragment, fill_template, load_domain_fragment
@@ -416,6 +417,66 @@ class SynthesisAgent:
 
             return json.dumps(matches)
 
+        @self.collective_toolset.tool_plain
+        def compute_reusability(transformer_mlir: str) -> str:
+            """Score how structurally similar your transformer is to the sibling
+            transformers in this domain — a proxy for how reusable/modular it is.
+
+            Output:
+            - An overall score 0-100% (higher = more structurally similar to the family;
+              roughly
+            - A per-sibling breakdown (most to least similar) so you can see which
+              sibling to study or call via get_sibling_transformer(name).
+
+            This is an ADVISORY signal. Never trade away soundness or precision
+            to raise it — prefer a structure that is both precise and shared, but
+            precision wins on conflict.
+            """
+            print(
+                f"[{task.op_name.upper()}] [TOOL] compute_reusability",
+                flush=True,
+            )
+            siblings = [
+                (op_name, self._sibling_transformers[op_name].solution_text)
+                for op_name in self._sibling_transformers.op_names
+                if self._sibling_transformers[op_name].solution_text
+            ]
+            if not siblings:
+                return (
+                    "No sibling transformers are available to compare against yet, so a "
+                    "reusability score cannot be computed (expected in early rounds)."
+                )
+            try:
+                scores = overlap_by_sibling(
+                    candidate_mlir=transformer_mlir,
+                    family_mlir=[text for _, text in siblings if text],
+                    depth=3,
+                )
+            except Exception as e:
+                return f"error computing reusability: {e}"
+            if not scores:
+                return (
+                    "Could not parse your transformer MLIR, so reusability could not be "
+                    "computed. Make sure it passes run_eval_tool first, then retry."
+                )
+
+            overall = round(sum(scores) / len(scores) * 100)
+            ranked = sorted(
+                zip((name for name, _ in siblings), scores),
+                key=lambda ns: ns[1],
+                reverse=True,
+            )
+            breakdown = ", ".join(f"{name} {round(s * 100)}%" for name, s in ranked)
+            return (
+                f"Reusability score: {overall}% (0-100%, higher = more structural "
+                f"overlap with the {len(siblings)} sibling transformer(s); shared "
+                "structure is what can be factored into library functions).\n"
+                f"Per-sibling similarity (most to least): {breakdown}.\n"
+                "To raise it, reuse the structure of the most-similar siblings "
+                "(study them with get_sibling_transformer, or `func.call` them "
+                "directly). Advisory only: do not sacrifice Sound %/Exact % for it."
+            )
+
         @self.ll_toolset.tool_plain
         def list_library_functions() -> str:
             """List shared MLIR helper functions available for use in your transfer
@@ -539,7 +600,11 @@ class SynthesisAgent:
                     "any useful strategies to your operator. Siblings are callable: you "
                     "can `func.call` a sibling (by the @-symbol in its func.func "
                     "signature) directly from your transformer instead of inlining its "
-                    "logic. Then revise your current solution."
+                    "logic. Call compute_reusability(mlir) to see how structurally "
+                    "similar your candidate is to the siblings: prefer building from the "
+                    "same idioms so shared logic can be factored into the library, but "
+                    "never trade away soundness or precision (Sound %/Exact %) to raise "
+                    "it. Then revise your current solution."
                 )
             elif round_num == num_rounds and not self._args.no_ll:
                 toolsets += [self.ll_toolset]
@@ -557,7 +622,10 @@ class SynthesisAgent:
                     "sibling transformers, and revise your solution to adapt patterns to "
                     "improve precision. Siblings are callable: prefer `func.call`ing a "
                     "sibling (by the @-symbol in its func.func signature) over inlining "
-                    "its logic."
+                    "its logic. Use compute_reusability(mlir) to check how much structure "
+                    "you share with the siblings and which sibling is most similar; "
+                    "increase shared structure where it does not cost soundness or "
+                    "precision."
                 )
         elif not self._args.no_ll:
             toolsets += [self.ll_toolset]
