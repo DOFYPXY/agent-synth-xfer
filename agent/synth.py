@@ -34,12 +34,8 @@ from .util import (
 
 
 def _is_invalid_prompt_error(e: ModelHTTPError) -> bool:
-    """True if a 400 was the provider's `invalid_prompt` moderation flag.
-
-    OpenAI's Responses API rejects the whole (cumulative) prompt with
-    `code: invalid_prompt` when its input moderation trips, which on long
-    agentic runs is usually a false positive on replayed reasoning/output.
-    """
+    """Returns True if the HTTP error was an invalid prompt error, usually a false
+    positive on reasoning/output"""
     if e.status_code != 400:
         return False
     body = e.body
@@ -107,6 +103,11 @@ class SynthesisAgent:
         """Update the library used by this agent's tools."""
         self._library = new_lib
         self.solution_set.library = new_lib
+        print(
+            f"[DEBUG] [{self._task.op_name.upper()}] Library contains: "
+            f"{', '.join(new_lib.func_names)}",
+            flush=True,
+        )
 
     def update_examples(self, new_examples: ExampleContainer) -> None:
         """Update the examples used by this agent's tools."""
@@ -114,11 +115,6 @@ class SynthesisAgent:
 
     def update_siblings(self, new_siblings: CollectiveLibrary) -> None:
         """Update the collective library used by this agent's tools."""
-        print(
-            f"[DEBUG] [{self._task.op_name.upper()}] CollectiveLibrary contains: "
-            f"{', '.join(new_siblings.op_names())}",
-            flush=True,
-        )
         self._sibling_transformers = new_siblings
         self.solution_set.collective_library = new_siblings
 
@@ -539,7 +535,7 @@ class SynthesisAgent:
             you can see inputs, your abstract output, and the optimal abstract output.
             """
 
-            print(f"[{task.op_name.upper()}] [TOOL] run_eval_improve:", flush=True)
+            print(f"[{task.op_name.upper()}] [TOOL] run_eval_improve", flush=True)
             summary, eval_result = self.solution_set.eval_improve(
                 transformer_mlir,
                 self._eval_args,
