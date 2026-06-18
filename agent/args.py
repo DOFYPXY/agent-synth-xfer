@@ -2,6 +2,8 @@
 
 import argparse
 from pathlib import Path
+import shlex
+import sys
 
 import yaml
 
@@ -372,4 +374,6 @@ def parse_args() -> argparse.Namespace:
     )
     args = parser.parse_args()
     _validate_args(parser, args)
+    # reconstruct args so they can be logged
+    args.invocation = shlex.join([Path(sys.argv[0]).name, *sys.argv[1:]])
     return args

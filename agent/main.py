@@ -247,6 +247,7 @@ def main():
 
     log_path = Path(args.output) / "run.log"
     with tee_stdout_to_log(log_path):
+        print(f"Command: {args.invocation}")
         print(f"Logging stdout/stderr to {log_path}")
 
         api_key = get_api_key()
