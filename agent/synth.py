@@ -1,6 +1,7 @@
 """Synthesis workflow helpers."""
 
 import asyncio
+import boto3
 import json
 from pathlib import Path
 import time
@@ -11,6 +12,8 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
+from pydantic_ai.models.bedrock import BedrockConverseModel
+from pydantic_ai.providers.bedrock import BedrockProvider
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
@@ -47,6 +50,15 @@ def _is_invalid_prompt_error(e: ModelHTTPError) -> bool:
         if code == "invalid_prompt":
             return True
     return "invalid_prompt" in str(body)
+
+
+def _resolve_model(model_str: str):
+    """Turn a model string into a Model. Explicit Bedrock client lets us pin region."""
+    if model_str.startswith("bedrock:"):
+        model_id = model_str.removeprefix("bedrock:")
+        client = boto3.client("bedrock-runtime", region_name="us-west-2")
+        return BedrockConverseModel(model_id, provider=BedrockProvider(bedrock_client=client))
+    return model_str
 
 
 def _make_initial_prompt(task: SynthesisTask, domain: AbstractDomain) -> str:
@@ -553,7 +565,7 @@ class SynthesisAgent:
                 domain,
                 self._domain_fragment,
             ),
-            model=args.synth_model,
+            model=_resolve_model(args.synth_model),
         )
 
     async def run(self, round_num: int, num_rounds: int) -> tuple[object, list[str]]:
