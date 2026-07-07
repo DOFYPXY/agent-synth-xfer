@@ -12,7 +12,7 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
-from pydantic_ai.models.bedrock import BedrockConverseModel
+from pydantic_ai.models.bedrock import BedrockConverseModel, BedrockModelSettings
 from pydantic_ai.providers.bedrock import BedrockProvider
 from pydantic_ai.usage import UsageLimits
 
@@ -58,7 +58,9 @@ def _resolve_model(model_str: str):
         model_id = model_str.removeprefix("bedrock:")
         client = boto3.client("bedrock-runtime", region_name="us-west-2")
         return BedrockConverseModel(
-            model_id, provider=BedrockProvider(bedrock_client=client)
+            model_id,
+            provider=BedrockProvider(bedrock_client=client),
+            settings=BedrockModelSettings(max_tokens=100000),
         )
     return model_str
 
