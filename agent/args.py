@@ -68,11 +68,14 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
 
     args.domain_enum = AbstractDomain[args.domain] if args.domain is not None else None
 
-    if bool(args.no_ll):
+    if not args.ll_rounds:
         if bool(args.compress):
             parser.error("Library learning must be enabled for --compress")
         if bool(args.stitch):
             parser.error("Library learning must be enabled for --stitch")
+
+    if args.ll_rounds and max(args.ll_rounds) > args.rounds:
+        parser.error("--rounds must be greater/equal to max(--ll-rounds)")
 
     if has_input:
         if has_benchmark:
@@ -368,9 +371,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--no-ll",
-        action="store_true",
-        help="Do not perform any library learning",
+        "--ll-rounds",
+        nargs="+",
+        type=int,
+        default=[],
+        help=(
+            "Which rounds to perform library learning (e.g., [1, 5] will "
+            "perform learning AFTER rounds 1 and 5)"
+        ),
     )
     args = parser.parse_args()
     _validate_args(parser, args)

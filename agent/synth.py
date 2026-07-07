@@ -581,62 +581,66 @@ class SynthesisAgent:
             toolsets += [self.meet_toolset]
         if round_num <= 0:
             user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
-        elif self._args.collective_learn:
+        else:
+            user_content = ""
+
+        if self._args.collective_learn and round_num > 0:
             toolsets += [self.collective_toolset]
             if round_num == 1:
-                user_content = (
-                    "The sibling transformers from round 0 are now available. Use "
-                    "list_sibling_transformers(), get_sibling_transformer(name), and "
-                    "search_sibling_transformers(query) to study how other operators in "
-                    "this domain are implemented, identify common patterns, and adapt "
-                    "any useful strategies to your operator. Siblings are callable: you "
-                    "can `func.call` a sibling (by the @-symbol in its func.func "
-                    "signature) directly from your transformer instead of inlining its "
-                    "logic. For sound candidates, run_eval_tool reports a structural "
-                    "overlap (reusability) line naming the most-similar sibling: prefer "
-                    "building from the same idioms so shared logic can be factored into "
-                    "the library, but never trade away soundness or precision "
-                    "(Sound %/Exact %) to raise it. Then revise your current solution."
-                )
-            elif round_num == num_rounds and not self._args.no_ll:
-                toolsets += [self.ll_toolset]
-                user_content = (
-                    "You have been provided the list_library_functions() and "
-                    "get_library_function(name) tools. Use them to search and retrieve "
-                    "helper functions, and revise your solution to use them where "
-                    "applicable."
+                user_content += (
+                    "The sibling transformers from round 0 are now available. "
+                    "Use list_sibling_transformers(), "
+                    "get_sibling_transformer(name), and "
+                    "search_sibling_transformers(query) to study how other "
+                    "operators in this domain are implemented, identify common "
+                    "patterns, and adapt any useful strategies to your "
+                    "operator. Siblings are callable: you can `func.call` a "
+                    "sibling (by the @-symbol in its func.func signature) "
+                    "directly from your transformer instead of inlining its "
+                    "logic. For sound candidates, run_eval_tool reports a "
+                    "structural overlap (reusability) line naming the "
+                    "most-similar sibling: prefer building from the same "
+                    "idioms so shared logic can be factored into the library, "
+                    "but never trade away soundness or precision "
+                    "(Sound %/Exact %) to raise it. Then revise your current "
+                    "solution."
                 )
             else:
-                user_content = (
-                    f"The sibling transformers have been updated for round {round_num}. "
-                    "Call list_sibling_transformers()/get_sibling_transformer(name)/"
-                    "search_sibling_transformers(query) to search and retrieve relevant "
-                    "sibling transformers, and revise your solution to adapt patterns to "
-                    "improve precision. Siblings are callable: prefer `func.call`ing a "
-                    "sibling (by the @-symbol in its func.func signature) over inlining "
-                    "its logic. For sound candidates, run_eval_tool also reports how much "
-                    "structure you share with the siblings and which is most similar; "
-                    "increase shared structure where it does not cost soundness or "
-                    "precision."
+                user_content += (
+                    "The sibling transformers have been updated for round "
+                    f"{round_num}. Call list_sibling_transformers()/"
+                    "get_sibling_transformer(name)/"
+                    "search_sibling_transformers(query) to search and retrieve "
+                    "relevant sibling transformers, and revise your solution "
+                    "to adapt patterns to improve precision. Siblings are "
+                    "callable: prefer `func.call`ing a sibling (by the "
+                    "@-symbol in its func.func signature) over inlining its "
+                    "logic. For sound candidates, run_eval_tool also reports "
+                    "how much structure you share with the siblings and which "
+                    "is most similar; increase shared structure where it does "
+                    "not cost soundness or precision."
                 )
-        elif not self._args.no_ll:
+        if self._library.functions:
             toolsets += [self.ll_toolset]
-            if round_num == 1:
-                user_content = (
+            if self._args.ll_rounds and (round_num - 1) == min(self._args.ll_rounds):
+                user_content += (
                     "You have been provided the list_library_functions() and "
-                    "get_library_function(name) tools. Use them to search and retrieve "
-                    "helper functions, and revise your solution to use them where "
-                    "applicable."
+                    "get_library_function(name) tools. Use them to search and "
+                    "retrieve helper functions, and revise your solution to "
+                    "use them where applicable."
+                )
+            elif (round_num - 1) in self._args.ll_rounds:
+                user_content += (
+                    f"The library has been updated for round {round_num}. Call "
+                    "list_library_functions() and get_library_function() to "
+                    "search and retrieve the new helper functions, then revise "
+                    "your solution to reuse them where applicable."
                 )
             else:
-                user_content = (
-                    f"The library has been updated for round {round_num}. Call "
-                    "list_library_functions() and get_library_function() to search and "
-                    "retrieve the new helper functions, then revise your solution to "
-                    "reuse them where applicable."
+                user_content += (
+                    "Use the library tool calls to retrieve helper functions "
+                    "and revise your solution to use them where applicable."
                 )
-        else:
-            user_content = f"{_make_initial_prompt(self._task, self._domain)}\n"
 
         soft_limit = self._args.max_turns - 2
         user_content += (

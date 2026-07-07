@@ -59,14 +59,14 @@ def run_library_learning_loop(
         for task in tasks
     }
 
+    library_version = 0
     perfect_ops: set[str] = set()
 
-    # Round 0 is synthesis-only (single-shot equivalent).
     for round_idx in range(num_rounds + 1):
         sep = "=" * 60
         print(f"\n{sep}\n ROUND {round_idx}\n")
 
-        if round_idx == num_rounds and args.collective_learn and not args.no_ll:
+        if (round_idx - 1) in args.ll_rounds:
             # All ops are re-run after library learning
             tasks_to_run = tasks
         else:
@@ -101,32 +101,10 @@ def run_library_learning_loop(
             collective_library.update(latest_results)
             for agent in synth_agents.values():
                 agent.update_siblings(collective_library.exclude([agent._task.op_name]))
-            if round_idx == num_rounds - 1 and not args.no_ll:
-                if args.stitch:
-                    library = run_stitch_learn(
-                        version=round_idx + 1,
-                        previous_library=library,
-                        synthesis_results=latest_results,
-                        max_instructions=5,
-                        top_k=5,
-                        args=args,
-                        api_key=api_key,
-                    )
-                else:
-                    library = run_library_learn_task(
-                        version=round_idx + 1,
-                        previous_library=library,
-                        synthesis_results=latest_results,
-                        examples=examples,
-                        args=args,
-                        api_key=api_key,
-                    )
-                for agent in synth_agents.values():
-                    agent.update_library(library)
-        elif not args.no_ll and round_idx < num_rounds:
+        if round_idx in args.ll_rounds:
             if args.stitch:
                 library = run_stitch_learn(
-                    version=round_idx + 1,
+                    version=library_version,
                     previous_library=library,
                     synthesis_results=latest_results,
                     max_instructions=5,
@@ -136,13 +114,14 @@ def run_library_learning_loop(
                 )
             else:
                 library = run_library_learn_task(
-                    version=round_idx + 1,
+                    version=library_version,
                     previous_library=library,
                     synthesis_results=latest_results,
                     examples=examples,
                     args=args,
                     api_key=api_key,
                 )
+            library_version += 1
             for agent in synth_agents.values():
                 agent.update_library(library)
             if args.compress:
