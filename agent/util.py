@@ -227,17 +227,13 @@ class TokenUsageSummary:
         )
 
 
-def get_api_key() -> str:
+def get_api_key() -> str | None:
     """Get API key from env var or file."""
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         api_file = Path(__file__).parent / "api_key.txt"
         if api_file.exists():
             api_key = api_file.read_text().strip()
-    if not api_key:
-        raise ValueError(
-            "API key not found. Set OPENAI_API_KEY or create agent/api_key.txt"
-        )
     return api_key
 
 

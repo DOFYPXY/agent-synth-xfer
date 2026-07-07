@@ -35,7 +35,7 @@ def run_library_learning_loop(
     initial_library: LibraryState,
     examples: ExampleContainer,
     args,
-    api_key: str,
+    api_key: str | None,
     eval_args_by_op: dict[str, EvalArgs],
 ) -> tuple[LibraryState, list[SynthesisResult]]:
     """Top-level loop: synthesize tasks, then improve library."""

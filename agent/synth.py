@@ -113,7 +113,7 @@ class SynthesisAgent:
         self,
         task: SynthesisTask,
         args,
-        api_key: str,
+        api_key: str | None,
         current_lib: LibraryState,
         current_examples: ExampleContainer,
         eval_args: EvalArgs,
@@ -157,7 +157,7 @@ class SynthesisAgent:
         self._sibling_transformers = new_siblings
         self.solution_set.collective_library = new_siblings
 
-    def _build_agent(self, args, api_key: str) -> Agent:
+    def _build_agent(self, args, api_key: str | None) -> Agent:
         del api_key  # Reserved for future model/provider auth parity.
         task = self._task
         domain = self._domain
