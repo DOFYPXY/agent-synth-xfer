@@ -3,6 +3,7 @@ from pathlib import Path
 from xdsl.dialects.func import CallOp, FuncOp, ReturnOp
 
 from agent.util import (
+    CollectiveLibrary,
     EvalArgs,
     LibraryState,
     _format_eval_examples_for_agent,
@@ -22,12 +23,19 @@ class AgentSolutionSet:
 
     solutions: list[str]
     library: LibraryState
+    collective_library: CollectiveLibrary
     domain: AbstractDomain
     _base_result_cache: EvalResult | None
 
-    def __init__(self, library: LibraryState, domain: AbstractDomain) -> None:
+    def __init__(
+        self,
+        library: LibraryState,
+        collective_library: CollectiveLibrary,
+        domain: AbstractDomain,
+    ) -> None:
         self.solutions = []
         self.library = library
+        self.collective_library = collective_library
         self.domain = domain
         self._base_result_cache = None
 
@@ -39,10 +47,14 @@ class AgentSolutionSet:
             (summary, upd_result) where summary is the formatted comparison text.
         """
         try:
+            full_lib = (
+                self.collective_library.to_library_state().functions_text
+                + self.library.functions_text
+            )
             upd_result = _run_eval(
                 xfer=[new_sol],
                 base=self.solutions,
-                lib=[self.library.functions_text],
+                lib=[full_lib],
                 eval_args=eval_args,
             )
             upd_res = format_result(upd_result) + _format_eval_examples_for_agent(
@@ -58,10 +70,14 @@ class AgentSolutionSet:
     def eval_base(self, eval_args: EvalArgs) -> str:
         """Evaluate existing solutions with top as the candidate. Returns summary string."""
         if self._base_result_cache is None:
+            full_lib = (
+                self.collective_library.to_library_state().functions_text
+                + self.library.functions_text
+            )
             self._base_result_cache = _run_eval(
                 xfer=[],
                 base=self.solutions,
-                lib=[self.library.functions_text],
+                lib=[full_lib],
                 eval_args=eval_args,
             )
         return format_result(self._base_result_cache)
@@ -86,6 +102,10 @@ class AgentSolutionSet:
         if self.library.functions_text:
             combined_module = merge_library_text(
                 combined_module, self.library.functions_text
+            )
+        if self.collective_library.to_library_state().functions_text:
+            combined_module = merge_library_text(
+                combined_module, self.collective_library.to_library_state().functions_text
             )
         for solution in partial_solutions:
             combined_module = merge_library_text(combined_module, solution)

@@ -2,6 +2,8 @@
 
 import argparse
 from pathlib import Path
+import shlex
+import sys
 
 import yaml
 
@@ -45,7 +47,6 @@ def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         ("--meet-instructions", args.meet_instructions),
         ("--library-instructions", args.library_instructions),
         ("--autodoc-instructions", args.autodoc_instructions),
-        ("--library-prompt", args.library_prompt),
         ("--spec", args.spec),
         ("--template", args.template),
     ]:
@@ -263,12 +264,6 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--library-prompt",
-        type=Path,
-        default=Path(__file__).parent / "md" / "library_prompt.md",
-        help="Path to library learning prompt (default: agent/md/library_prompt.md)",
-    )
-    parser.add_argument(
         "--compress-prompt",
         type=Path,
         default=Path(__file__).parent / "md" / "compress_prompt.md",
@@ -379,4 +374,6 @@ def parse_args() -> argparse.Namespace:
     )
     args = parser.parse_args()
     _validate_args(parser, args)
+    # reconstruct args so they can be logged
+    args.invocation = shlex.join([Path(sys.argv[0]).name, *sys.argv[1:]])
     return args

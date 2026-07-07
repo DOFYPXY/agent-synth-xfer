@@ -35,7 +35,7 @@ def run_library_learning_loop(
     initial_library: LibraryState,
     examples: ExampleContainer,
     args,
-    api_key: str,
+    api_key: str | None,
     eval_args_by_op: dict[str, EvalArgs],
 ) -> tuple[LibraryState, list[SynthesisResult]]:
     """Top-level loop: synthesize tasks, then improve library."""
@@ -247,6 +247,7 @@ def main():
 
     log_path = Path(args.output) / "run.log"
     with tee_stdout_to_log(log_path):
+        print(f"Command: {args.invocation}")
         print(f"Logging stdout/stderr to {log_path}")
 
         api_key = get_api_key()

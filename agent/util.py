@@ -97,6 +97,16 @@ class LibraryState(BaseModel):
         )
         return f"builtin.module {{\n{indented}\n}}"
 
+    @property
+    def is_empty(self) -> bool:
+        """Returns True if there are no functions in the LibraryState"""
+        return not self.functions
+
+    @property
+    def func_names(self) -> list[str]:
+        """Returns the names of all the library functions"""
+        return [func.function_name for func in self.functions]
+
 
 @dataclass
 class Example:
@@ -144,7 +154,7 @@ def validate_library_functions(
 class CollectiveLibrary:
     """Previously generated transformers collected into a library"""
 
-    results: dict[str, SynthesisResult]
+    results: dict[str, SynthesisResult]  # op name : result
 
     def to_library_state(self, mask: list[str] = []) -> LibraryState:
         funcs: list[LibraryFunction] = []
@@ -165,12 +175,6 @@ class CollectiveLibrary:
             if op_name not in mask and result.solution_text:
                 masked_results[op_name] = result
         return CollectiveLibrary(results=masked_results)
-
-    def op_names(self) -> list[str]:
-        return list(self.results.keys())
-
-    def __getitem__(self, op_name: str) -> SynthesisResult:
-        return self.results[op_name]
 
     def update(self, results: list[SynthesisResult]) -> None:
         """add new results and update ones with greater exactness"""
@@ -197,6 +201,17 @@ class CollectiveLibrary:
                         )
                         self.results[op_name] = result
 
+    @property
+    def op_names(self) -> list[str]:
+        return list(self.results.keys())
+
+    def __getitem__(self, op_name: str) -> SynthesisResult:
+        return self.results[op_name]
+
+    def __iter__(self):
+        for name, result in self.results.items():
+            yield (name, result)
+
 
 @dataclass
 class TokenUsageSummary:
@@ -212,17 +227,13 @@ class TokenUsageSummary:
         )
 
 
-def get_api_key() -> str:
+def get_api_key() -> str | None:
     """Get API key from env var or file."""
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         api_file = Path(__file__).parent / "api_key.txt"
         if api_file.exists():
             api_key = api_file.read_text().strip()
-    if not api_key:
-        raise ValueError(
-            "API key not found. Set OPENAI_API_KEY or create agent/api_key.txt"
-        )
     return api_key
 
 
@@ -462,51 +473,21 @@ def _format_eval_examples_for_agent(
     ):
         return ""
 
-    lines: list[str] = [
-        "",
-        "Counterexamples:",
-        "How to read each example line:",
-        "  • The `( ... )` before `->` lists abstract inputs in MLIR argument order: "
-        "first = %0, then %1, and so on.",
-        "  • After `->`: your abstract output in this eval; `best` is the optimal "
-        "abstract output for that input.",
-    ]
     if domain == AbstractDomain.KnownBits:
-        lines.extend(
-            [
-                "  • KnownBits: each input/output is one string of length = bw above; "
-                "bits are MSB→LSB (left to right). "
-                "`0` and `1` are known; `?` is unknown.",
-            ]
-        )
+        encoding = "values are length-bw bit-strings, MSB→LSB; `0`/`1` known, `?` unknown"
     elif domain == AbstractDomain.UConstRange:
-        lines.extend(
-            [
-                "  • UConstRange: each input/output is `[lo, hi]` an unsigned interval "
-                "(0 ≤ lo ≤ hi ≤ 2^bw - 1, inclusive). `(bottom)` denotes the empty / "
-                "infeasible interval.",
-            ]
+        encoding = (
+            "values are unsigned intervals `[lo, hi]` (inclusive); `(bottom)` empty"
         )
     elif domain == AbstractDomain.SConstRange:
-        lines.extend(
-            [
-                "  • SConstRange: each input/output is `[lo, hi]` a signed interval "
-                "(-2^(bw-1) ≤ lo ≤ hi ≤ 2^(bw-1) - 1, inclusive). `(bottom)` denotes "
-                "the empty / infeasible interval.",
-            ]
-        )
+        encoding = "values are signed intervals `[lo, hi]` (inclusive); `(bottom)` empty"
     else:
         raise ValueError(f"Domain {domain} not supported in example formatting yet")
-    lines.extend(
-        [
-            "",
-            "Unsound: the abstract output does not soundly cover the true concrete "
-            "result; `best` is the optimal abstract output for that input.",
-            "Imprecise: still sound but less precise than optimal; `dist` is precision "
-            "loss vs optimal (0 = exact).",
-            "",
-        ]
-    )
+
+    lines: list[str] = [
+        "",
+        f"Counterexamples ({encoding}; see instructions for how to read these):",
+    ]
     unsound_lines: list[str] = []
     imprecise_lines: list[str] = []
     for res in eval_result.per_bit_res:

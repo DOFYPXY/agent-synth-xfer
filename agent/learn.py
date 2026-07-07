@@ -33,8 +33,7 @@ from .util import (
 
 
 def _run_agent_learn(
-    prompt: str,
-    api_key: str,
+    api_key: str | None,
     previous_library: LibraryState,
     synthesis_results: list[SynthesisResult],
     examples: ExampleContainer,
@@ -132,21 +131,55 @@ def _run_agent_learn(
             "see available examples."
         )
 
+    toolset = [
+        get_corpus_functions,
+        get_dialect_spec,
+        list_mlir_examples,
+        get_mlir_example,
+    ]
+    if previous_library.is_empty:
+        prompt = (
+            "Extract reusable helper functions from the {DOMAIN} transfer functions in "
+            "the corpus.\n"
+            "- Call `get_corpus_functions()`, then check the existing library with "
+            "`list_library_functions()` to avoid duplicates, and review the domain "
+            "examples with `list_mlir_examples()/get_mlir_example(name)` to avoid "
+            "proposing functions that merely replicate patterns already shown in an "
+            "example.\n"
+            "- You must return at least 3 new functions. If your first pass yields "
+            "fewer, look harder for recurring sub-computations or semantically coherent "
+            "patterns across the corpus.\n"
+            "- Return only new functions as a JSON `functions` array — no surrounding "
+            "explanation."
+        )
+    else:
+        toolset += [
+            list_library_functions,
+            get_library_function,
+            search_library_functions,
+        ]
+        prompt = (
+            "Extract reusable helper functions from the {DOMAIN} transfer functions in "
+            "the corpus.\n"
+            "- Call `get_corpus_functions()`, then check the existing library with "
+            "`list_library_functions()` to avoid duplicates, and review the domain "
+            "examples with `list_mlir_examples()/get_mlir_example(name)` to avoid "
+            "proposing functions that merely replicate patterns already shown in an "
+            "example.\n"
+            "- You must return at least 3 new functions. If your first pass yields "
+            "fewer, look harder for recurring sub-computations or semantically coherent "
+            "patterns across the corpus.\n"
+            "- Return only new functions as a JSON `functions` array — no surrounding "
+            "explanation."
+        )
+
     instructions_text = fill_template(
         instructions_path.read_text(encoding="utf-8").strip(), domain, fragment
     )
     agent = Agent(
         name="LibraryFunctionLearner",
         instructions=instructions_text,
-        tools=[
-            get_corpus_functions,
-            get_dialect_spec,
-            list_library_functions,
-            get_library_function,
-            search_library_functions,
-            list_mlir_examples,
-            get_mlir_example,
-        ],
+        tools=toolset,
         model=model,
         output_type=LibraryState,
     )
@@ -170,7 +203,7 @@ def _run_agent_learn(
 
 
 def _name_one_function(
-    api_key: str,
+    api_key: str | None,
     model: str,
     spec_path: Path,
     instructions_path: Path,
@@ -265,7 +298,7 @@ def run_stitch_learn(
     max_instructions: int,
     top_k: int,
     args,
-    api_key: str,
+    api_key: str | None,
 ) -> LibraryState:
     """Learns library functions with Stitch. Learns func names and docstring
     agentically."""
@@ -339,13 +372,12 @@ def run_library_learn_task(
     synthesis_results: list[SynthesisResult],
     examples: ExampleContainer,
     args,
-    api_key: str,
+    api_key: str | None,
 ) -> LibraryState:
     """Learn a new library version from synthesized task results."""
 
     print(f"\nLearning library version {version}")
 
-    prompt = args.library_prompt.read_text()
     domain: AbstractDomain = args.domain_enum
     fragment = load_domain_fragment(args.domains_dir, domain)
 
@@ -353,7 +385,6 @@ def run_library_learn_task(
     print(f"Using model: {args.library_model}")
 
     llm_output, run_result = _run_agent_learn(
-        prompt=prompt,
         api_key=api_key,
         previous_library=previous_library,
         synthesis_results=synthesis_results,
@@ -425,15 +456,6 @@ def main():
         ),
     )
     parser.add_argument(
-        "--library-prompt",
-        type=Path,
-        default=Path(__file__).parent / "md" / "library_prompt.md",
-        help=(
-            "Path to library learning prompt template (default: "
-            "agent/md/library_prompt.md)"
-        ),
-    )
-    parser.add_argument(
         "--spec",
         type=Path,
         default=Path(__file__).parent / "md" / "spec.md",
@@ -485,7 +507,6 @@ def main():
     for name, path in [
         ("--library-instructions", args.library_instructions),
         ("--autodoc-instructions", args.autodoc_instructions),
-        ("--library-prompt", args.library_prompt),
         ("--spec", args.spec),
     ]:
         if not path.exists():
