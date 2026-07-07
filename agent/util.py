@@ -8,7 +8,10 @@ import re
 import sys
 from typing import TextIO
 
+import boto3
 from pydantic import BaseModel
+from pydantic_ai.models.bedrock import BedrockConverseModel, BedrockModelSettings
+from pydantic_ai.providers.bedrock import BedrockProvider
 from xdsl.dialects.func import FuncOp
 from xdsl.utils.exceptions import ParseError
 
@@ -133,6 +136,19 @@ class ExampleContainer:
     def __iter__(self):
         for ex in self.examples:
             yield ex
+
+
+def resolve_model(model_str: str):
+    """Turn a model string into a Model. Explicit Bedrock client lets us pin region."""
+    if model_str.startswith("bedrock:"):
+        model_id = model_str.removeprefix("bedrock:")
+        client = boto3.client("bedrock-runtime", region_name="us-west-2")
+        return BedrockConverseModel(
+            model_id,
+            provider=BedrockProvider(bedrock_client=client),
+            settings=BedrockModelSettings(max_tokens=100000),
+        )
+    return model_str
 
 
 def validate_library_functions(
@@ -365,7 +381,7 @@ def make_output_dir(output_dir: Path):
 
 def summarize_token_usage(run_result) -> TokenUsageSummary:
     """Aggregate input/cached-input/output tokens from the run result."""
-    u = run_result.usage()
+    u = run_result.usage
     return TokenUsageSummary(
         input_tokens=u.input_tokens or 0,
         cached_input_tokens=u.cache_read_tokens or 0,

@@ -26,6 +26,7 @@ from .util import (
     get_api_key,
     load_examples,
     load_initial_library,
+    resolve_model,
     save_file,
     summarize_token_usage,
     validate_library_functions,
@@ -180,7 +181,7 @@ def _run_agent_learn(
         name="LibraryFunctionLearner",
         instructions=instructions_text,
         tools=toolset,
-        model=model,
+        model=resolve_model(model),
         output_type=LibraryState,
     )
 
@@ -257,7 +258,7 @@ def _name_one_function(
             get_library_function,
             get_dialect_spec,
         ],
-        model=model,
+        model=resolve_model(model),
         output_type=FunctionDocumentation,
     )
 

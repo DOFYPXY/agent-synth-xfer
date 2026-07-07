@@ -17,6 +17,7 @@ from .util import (
     clean_llm_output,
     eval_transformer,
     get_op_output_dir,
+    resolve_model,
     save_file,
     summarize_token_usage,
 )
@@ -129,7 +130,7 @@ def _run_agent_compress(
             search_library_functions,
             verify_correctness,
         ],
-        model=model,
+        model=resolve_model(model),
     )
 
     filled_prompt = fill_template(prompt, domain, fragment)

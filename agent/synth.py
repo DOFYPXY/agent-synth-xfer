@@ -5,15 +5,12 @@ import json
 from pathlib import Path
 import time
 
-import boto3
 from pydantic_ai import Agent, FunctionToolset
 from pydantic_ai.exceptions import (
     ModelHTTPError,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
-from pydantic_ai.models.bedrock import BedrockConverseModel, BedrockModelSettings
-from pydantic_ai.providers.bedrock import BedrockProvider
 from pydantic_ai.usage import UsageLimits
 
 from agent.agent_solution_set import AgentSolutionSet
@@ -30,6 +27,7 @@ from .util import (
     SynthesisTask,
     eval_transformer,
     get_op_output_dir,
+    resolve_model,
     save_file,
     summarize_token_usage,
     verify_transformer,
@@ -50,19 +48,6 @@ def _is_invalid_prompt_error(e: ModelHTTPError) -> bool:
         if code == "invalid_prompt":
             return True
     return "invalid_prompt" in str(body)
-
-
-def _resolve_model(model_str: str):
-    """Turn a model string into a Model. Explicit Bedrock client lets us pin region."""
-    if model_str.startswith("bedrock:"):
-        model_id = model_str.removeprefix("bedrock:")
-        client = boto3.client("bedrock-runtime", region_name="us-west-2")
-        return BedrockConverseModel(
-            model_id,
-            provider=BedrockProvider(bedrock_client=client),
-            settings=BedrockModelSettings(max_tokens=100000),
-        )
-    return model_str
 
 
 def _make_initial_prompt(task: SynthesisTask, domain: AbstractDomain) -> str:
@@ -569,7 +554,7 @@ class SynthesisAgent:
                 domain,
                 self._domain_fragment,
             ),
-            model=_resolve_model(args.synth_model),
+            model=resolve_model(args.synth_model),
         )
 
     async def run(self, round_num: int, num_rounds: int) -> tuple[object, list[str]]:
