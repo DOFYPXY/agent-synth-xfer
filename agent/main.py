@@ -102,28 +102,38 @@ def run_library_learning_loop(
             for agent in synth_agents.values():
                 agent.update_siblings(collective_library.exclude([agent._task.op_name]))
         if round_idx in args.ll_rounds:
-            if args.stitch:
-                library = run_stitch_learn(
-                    version=library_version,
-                    previous_library=library,
-                    synthesis_results=latest_results,
-                    max_instructions=5,
-                    top_k=5,
-                    args=args,
-                    api_key=api_key,
+            if args.collective_learn:
+                learn_results = list(collective_library.results.values())
+            else:
+                learn_results = latest_results
+            if len(learn_results) <= 1:
+                print(
+                    f"Skipping library learning in round {round_idx}: need at least 2 "
+                    f"programs to learn from, got {len(learn_results)}"
                 )
             else:
-                library = run_library_learn_task(
-                    version=library_version,
-                    previous_library=library,
-                    synthesis_results=latest_results,
-                    examples=examples,
-                    args=args,
-                    api_key=api_key,
-                )
-            library_version += 1
-            for agent in synth_agents.values():
-                agent.update_library(library)
+                if args.stitch:
+                    library = run_stitch_learn(
+                        version=library_version,
+                        previous_library=library,
+                        synthesis_results=learn_results,
+                        max_instructions=5,
+                        top_k=5,
+                        args=args,
+                        api_key=api_key,
+                    )
+                else:
+                    library = run_library_learn_task(
+                        version=library_version,
+                        previous_library=library,
+                        synthesis_results=learn_results,
+                        examples=examples,
+                        args=args,
+                        api_key=api_key,
+                    )
+                library_version += 1
+                for agent in synth_agents.values():
+                    agent.update_library(library)
             if args.compress:
                 new_results: list[SynthesisResult] = []
                 for result in latest_results:
